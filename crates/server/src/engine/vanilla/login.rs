@@ -1,11 +1,11 @@
 use cobalt_protocol::Packet;
 use cobalt_protocol::registry::{RequestEssentialTiles, RequestWorldData};
+use tracing::debug;
 
 use super::{LATE, roster};
 use crate::engine::{
     ClientError, Context, Handled, Incoming, Module, StageKind, Subscription, Verdict, world_info,
 };
-use crate::log::debug_log;
 use crate::model::{ClientId, Event};
 
 const INVALID_NAME: &str = "invalid player name";
@@ -57,7 +57,7 @@ fn authenticate(
         return cx.disconnect(id, INVALID_NAME);
     }
 
-    debug_log!("{id} logged in as {}", player.name);
+    debug!(%id, name = %player.name, "logged in");
     cx.advance(id);
     cx.publish(Event::ClientLoggedIn { id });
     cx.send_with_world(id, |world| world_info::build(world).into())

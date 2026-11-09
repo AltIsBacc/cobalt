@@ -1,3 +1,4 @@
+use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::thread;
@@ -6,6 +7,10 @@ use std::time::Duration;
 use anyhow::Result;
 use clap::Parser;
 use inquire::InquireError;
+use tracing::{error, info};
+use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::LevelFilter;
 
 mod server;
 
@@ -57,8 +62,21 @@ fn prompt_create_world() -> Result<String, InquireError> {
     inquire::Text::new("Enter new world name:").prompt()
 }
 
+fn init_tracing() -> WorkerGuard {
+    let (writer, guard) = tracing_appender::non_blocking(io::stderr());
+    let filter =
+        EnvFilter::builder().with_default_directive(LevelFilter::DEBUG.into()).from_env_lossy();
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(writer)
+        .with_target(false)
+        .init();
+    guard
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    let _guard = init_tracing();
     let args = Args::parse();
     let listen = SocketAddr::from(([0, 0, 0, 0], args.port));
     let mut worlds = vec![
@@ -70,11 +88,11 @@ async fn main() -> Result<()> {
 
         match prompt_world_menu(&worlds) {
             Ok(WorldAction::Select { name, path }) => {
-                println!("Loading world context '{name}'...");
+                info!(%name, "loading world context");
                 match server::new(path, listen, args.engine_core).await {
                     Ok(console) => break console,
                     Err(error) => {
-                        println!("Failed to instantiate game world server: {error}");
+                        error!(%error, "failed to instantiate game world server");
                         thread::sleep(Duration::from_secs(2));
                     }
                 }
@@ -82,7 +100,7 @@ async fn main() -> Result<()> {
             Ok(WorldAction::Create) => {
                 match prompt_create_world() {
                     Ok(new_name) => {
-                        println!("Generating world architecture files for '{new_name}'...");
+                        info!(%new_name, "generating world architecture files");
                         worlds.push(format!("{new_name}.wld"));
                     }
                     Err(InquireError::OperationInterrupted) => continue,

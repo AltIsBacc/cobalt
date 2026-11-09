@@ -7,13 +7,13 @@ use tokio::runtime;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::{self, Instant, Interval, MissedTickBehavior};
+use tracing::debug;
 
 use super::handle::{Control, ServerHandle};
 use super::watchdog::{Heartbeat, Work};
 use crate::config::ServerConfig;
 use crate::engine::{Admission, Engine, Flow, Module, Outbox};
 use crate::error::{ServerError, ServerResult};
-use crate::log::debug_log;
 use crate::model::{Event, Status};
 use crate::transport::{Hub, Listener, Queue, Traffic};
 
@@ -158,7 +158,7 @@ impl Server {
         self.engine.stop(&mut self.outbox);
         self.flush();
 
-        debug_log!("event: {:?}", Event::Stopped);
+        debug!(event = ?Event::Stopped, "event");
         let _ = self.events.send(Event::Stopped);
     }
 
@@ -187,7 +187,7 @@ impl Server {
                     let flow = match self.engine.receive(id, &frames, &mut self.outbox) {
                         Ok(flow) => flow,
                         Err(error) => {
-                            debug_log!("{id} dropped: {error}");
+                            debug!(%id, %error, "dropped");
                             Flow::Close
                         }
                     };
@@ -213,7 +213,7 @@ impl Server {
             }
             Ok(refused) => refused,
             Err(error) => {
-                debug_log!("join failed: {error}");
+                debug!(%error, "join failed");
                 Admission::Refused(INTERNAL_ERROR)
             }
         }
@@ -226,12 +226,12 @@ impl Server {
             |to, bytes| {
                 let slot = &mut queues[to.index()];
                 if slot.as_ref().is_some_and(|queue| queue.try_send(bytes).is_err()) {
-                    debug_log!("{to} dropped: outbound queue is full or closed");
+                    debug!(%to, "dropped: outbound queue is full or closed");
                     *slot = None;
                 }
             },
             |event| {
-                debug_log!("event: {event:?}");
+                debug!(?event, "event");
                 let _ = events.send(event);
             },
         );
@@ -263,7 +263,7 @@ impl Server {
 
 fn pin_to_core(core: usize) {
     if !core_affinity::set_for_current(core_affinity::CoreId { id: core }) {
-        debug_log!("could not pin the engine thread to core {core}");
+        debug!(core_id = core, "could not pin the engine thread");
     }
 }
 

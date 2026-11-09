@@ -4,11 +4,11 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time;
+use tracing::debug;
 
 use super::connection;
 use super::hub::{Hub, stopped};
 use crate::error::ServerResult;
-use crate::log::debug_log;
 
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
 
@@ -23,7 +23,7 @@ impl Listener {
         listener.set_nonblocking(true)?;
         let listener = TcpListener::from_std(listener)?;
         let local_addr = listener.local_addr()?;
-        debug_log!("listening on {local_addr}");
+        debug!(%local_addr, "listening");
         let task = tokio::spawn(accept_loop(listener, hub));
 
         Ok(Self { local_addr, task })
@@ -50,7 +50,7 @@ async fn accept_loop(listener: TcpListener, hub: Hub) {
                     connections.spawn(connection::serve(socket, peer, hub.clone()));
                 }
                 Err(error) => {
-                    debug_log!("accept failed: {error}");
+                    debug!(%error, "accept failed");
                     time::sleep(ACCEPT_BACKOFF).await;
                 }
             },

@@ -48,3 +48,6 @@ core_affinity = "0.8"
 rayon = "1"
 rustyrepl = { version = "0.2", features = ["async"] }
 inquire = "0.9"
+tracing = { version = "0.1", features = ["release_max_level_info"] }
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt"] }

@@ -1,8 +1,8 @@
 use std::mem;
 
 use cobalt_protocol::{Frame, ProtocolResult, S2c};
+use tracing::debug;
 
-use crate::log::debug_log;
 use crate::model::{ClientId, Event};
 
 #[derive(Debug)]
@@ -47,7 +47,7 @@ impl Outbox {
         self.scratch.clear();
         match packet.write(&mut self.scratch) {
             Ok(()) => self.fan_out(audience),
-            Err(error) => debug_log!("broadcast failed: {error}"),
+            Err(error) => debug!(%error, "broadcast failed"),
         }
     }
 

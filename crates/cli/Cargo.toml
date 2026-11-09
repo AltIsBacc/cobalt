@@ -21,4 +21,7 @@ clap.workspace = true
 async-trait.workspace = true
 rustyrepl.workspace = true
 inquire.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
 

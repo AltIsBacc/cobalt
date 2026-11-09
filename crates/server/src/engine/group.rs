@@ -1,9 +1,10 @@
+use tracing::debug;
+
 use super::context::Context;
 use super::error::ClientError;
 use super::event::GameEvent;
 use super::module::{Handled, Incoming, Module, ModuleInfo, StageKind, Subscription, Verdict};
 use super::router::Router;
-use crate::log::debug_log;
 use crate::model::ClientId;
 
 pub struct Group {
@@ -72,7 +73,7 @@ impl Module for Group {
     fn event(&mut self, cx: &mut Context<'_>, event: &GameEvent) -> Result<(), ClientError> {
         for module in &mut self.modules {
             if let Err(error) = module.event(cx, event) {
-                debug_log!("{} failed on {event:?}: {error}", module.name());
+                debug!(module = %module.name(), ?event, %error, "module failed");
             }
         }
         Ok(())

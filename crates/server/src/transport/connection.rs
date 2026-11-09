@@ -11,10 +11,10 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time;
+use tracing::debug;
 
 use super::hub::{Hub, Inbox, Traffic, stopped};
 use crate::engine::Admission;
-use crate::log::debug_log;
 use crate::model::ClientId;
 
 const READ_CHUNK_LEN: usize = 4096;
@@ -67,9 +67,9 @@ impl Inbound {
 }
 
 pub(crate) async fn serve(socket: TcpStream, peer: SocketAddr, mut hub: Hub) {
-    debug_log!("{peer} connected");
+    debug!(%peer, "connected");
     if let Err(error) = socket.set_nodelay(true) {
-        debug_log!("{peer} could not disable nagle: {error}");
+        debug!(%peer, %error, "could not disable nagle");
     }
 
     let (reader, mut writer) = socket.into_split();
@@ -79,7 +79,7 @@ pub(crate) async fn serve(socket: TcpStream, peer: SocketAddr, mut hub: Hub) {
         Ok(Some(handshake)) => handshake,
         Ok(None) => return,
         Err(error) => {
-            debug_log!("{peer} ended: {error}");
+            debug!(%peer, %error, "ended");
             return;
         }
     };
@@ -106,16 +106,16 @@ pub(crate) async fn serve(socket: TcpStream, peer: SocketAddr, mut hub: Hub) {
 
     let mut write_task = tokio::spawn(write_loop(writer, inbox, peer));
     let result = relay(&mut inbound, id, handshake.rest, &hub, &mut write_task).await;
-    debug_log!("{peer} ended: {result:?}");
+    debug!(%peer, ?result, "ended");
 
     if hub.traffic.send(Traffic::Leave { id }).await.is_err() {
-        debug_log!("{peer} left while the server was stopping");
+        debug!(%peer, "left while the server was stopping");
     }
     if !write_task.is_finished() && time::timeout(FLUSH_TIMEOUT, &mut write_task).await.is_err() {
-        debug_log!("{peer} flush timed out");
+        debug!(%peer, "flush timed out");
         write_task.abort();
     }
-    debug_log!("{peer} left slot {id}");
+    debug!(%peer, %id, "left slot");
 }
 
 async fn negotiate(
@@ -178,16 +178,16 @@ async fn relay(
 }
 
 async fn refuse(writer: &mut OwnedWriteHalf, reason: &str, peer: SocketAddr) {
-    debug_log!("{peer} refused: {reason}");
+    debug!(%peer, reason, "refused");
 
     let packet = S2c::from(Disconnect { reason: NetworkText::Literal(reason) });
     let mut bytes = Vec::new();
     if let Err(error) = packet.write(&mut bytes) {
-        debug_log!("{peer} refusal could not be encoded: {error}");
+        debug!(%peer, %error, "refusal could not be encoded");
         return;
     }
     if let Err(error) = writer.write_all(&bytes).await {
-        debug_log!("{peer} refusal could not be sent: {error}");
+        debug!(%peer, %error, "refusal could not be sent");
     }
 }
 
@@ -209,12 +209,12 @@ async fn write_loop(mut writer: OwnedWriteHalf, mut inbox: Inbox, peer: SocketAd
         chunks.clear();
 
         if let Err(error) = written {
-            debug_log!("{peer} write failed: {error}");
+            debug!(%peer, %error, "write failed");
             return;
         }
     }
 
     if let Err(error) = writer.shutdown().await {
-        debug_log!("{peer} shutdown failed: {error}");
+        debug!(%peer, %error, "shutdown failed");
     }
 }

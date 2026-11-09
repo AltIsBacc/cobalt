@@ -1,7 +1,6 @@
 mod config;
 mod engine;
 mod error;
-mod log;
 mod model;
 mod runtime;
 mod transport;

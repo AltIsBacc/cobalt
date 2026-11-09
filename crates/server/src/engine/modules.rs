@@ -1,5 +1,6 @@
 use cobalt_protocol::registry::FinishedConnectingToServer;
 use cobalt_protocol::{C2s, Frame};
+use tracing::{debug, warn};
 
 use super::context::Context;
 use super::error::ClientError;
@@ -8,7 +9,6 @@ use super::group::Group;
 use super::module::{Incoming, Module, ModuleInfo, StageKind, Verdict};
 use super::outbox::Outbox;
 use super::state::State;
-use crate::log::{debug_log, warn_log};
 use crate::model::ClientId;
 
 const MAX_EVENT_ROUNDS: usize = 16;
@@ -20,7 +20,7 @@ pub(super) struct Modules {
 impl Modules {
     pub(super) fn new(list: Vec<Box<dyn Module>>) -> Self {
         let root = Group::new(ModuleInfo::new("cobalt"), list);
-        debug_log!("modules: {}", root.info());
+        debug!(info = %root.info(), "modules");
         Self { root }
     }
 
@@ -39,7 +39,7 @@ impl Modules {
                 return Ok(());
             }
         }
-        debug_log!("[cid {id}] unhandled packet {}", frame.kind);
+        debug!(%id, kind = %frame.kind, "unhandled packet");
         Ok(())
     }
 
@@ -71,7 +71,7 @@ impl Modules {
                 }
             }
         }
-        warn_log!("game events kept producing events; dropping the remainder");
+        warn!("game events kept producing events; dropping the remainder");
         state.bus.clear();
     }
 }
@@ -83,7 +83,7 @@ fn finish_entry(state: &mut State, out: &mut Outbox, id: ClientId) {
     match out.send(id, FinishedConnectingToServer {}.into()) {
         Ok(()) => state.bus.emit(GameEvent::PlayerEntered { id }),
         Err(error) => {
-            debug_log!("{id} could not be admitted: {error}");
+            debug!(%id, %error, "could not be admitted");
             state.close(id);
         }
     }

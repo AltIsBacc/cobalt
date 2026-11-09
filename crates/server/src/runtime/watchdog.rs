@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::log::warn_log;
+use tracing::{info, warn};
 
 const THREAD: &str = "cobalt-watchdog";
 const POLL: Duration = Duration::from_millis(250);
@@ -85,7 +85,7 @@ impl Heartbeat {
         let spawned =
             thread::Builder::new().name(THREAD.into()).spawn(move || watch(&watched, &stop));
         if let Err(error) = spawned {
-            warn_log!("could not start the watchdog: {error}");
+            warn!(%error, "could not start the watchdog");
         }
         Self { pulse, _alive: alive }
     }
@@ -142,7 +142,7 @@ impl Watch {
         let (since, work) = unpack(busy);
         let stuck = pulse.origin.elapsed().saturating_sub(since);
         if stuck >= HANG {
-            warn_log!("engine stuck {} for {:.1}s", work.activity(), stuck.as_secs_f64());
+            warn!(activity = %work.activity(), seconds = stuck.as_secs_f64(), "engine stuck");
             self.reported = busy;
         }
     }
@@ -162,9 +162,9 @@ impl Watch {
         let health = Health::of(tps, rate);
         if health != self.health {
             match health {
-                Health::Normal => warn_log!("tps recovered to {tps:.1}"),
-                Health::Low => warn_log!("tps dropped to {tps:.1} (target {rate})"),
-                Health::Critical => warn_log!("tps critically low at {tps:.1} (target {rate})"),
+                Health::Normal => info!(tps, "tps recovered"),
+                Health::Low => warn!(tps, rate, "tps dropped"),
+                Health::Critical => warn!(tps, rate, "tps critically low"),
             }
             self.health = health;
         }
@@ -174,9 +174,13 @@ impl Watch {
             let count = stall.count.swap(0, Relaxed);
             if count > 0 {
                 let worst = Duration::from_nanos(stall.worst.swap(0, Relaxed));
-                warn_log!(
-                    "{label}: {count} over {budget:.1} ms in the last {seconds:.1}s, worst {:.1} ms",
-                    worst.as_secs_f64() * 1000.0,
+                warn!(
+                    label,
+                    count,
+                    budget_ms = budget,
+                    window_s = seconds,
+                    worst_ms = worst.as_secs_f64() * 1000.0,
+                    "ticks over budget",
                 );
             }
         }

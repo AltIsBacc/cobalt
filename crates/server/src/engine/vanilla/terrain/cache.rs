@@ -1,9 +1,9 @@
 use cobalt_format::World;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+use tracing::warn;
 
 use super::{Atlas, Section, encode};
 use crate::engine::ClientError;
-use crate::log::warn_log;
 
 pub(super) struct Cache {
     packets: Atlas<Option<Box<[u8]>>>,
@@ -14,7 +14,7 @@ impl Cache {
         let mut cache = Self { packets: Atlas::new(world.header.size, None) };
         let sections: Vec<Section> = cache.packets.sections().collect();
         if let Err(error) = cache.ensure(world, &sections) {
-            warn_log!("could not pre-encode every tile section: {error}");
+            warn!(%error, "could not pre-encode every tile section");
         }
         cache
     }

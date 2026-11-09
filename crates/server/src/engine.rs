@@ -18,6 +18,7 @@ use std::time::Duration;
 use cobalt_format::World;
 use cobalt_protocol::registry::SetUserSlot;
 use cobalt_protocol::{Frames, ProtocolError, ProtocolResult};
+use tracing::debug;
 
 pub use self::context::{Audience, Context};
 pub use self::error::ClientError;
@@ -30,7 +31,6 @@ use self::session::Session;
 use self::state::State;
 use crate::config::{self, ServerConfig};
 use crate::error::ServerResult;
-use crate::log::debug_log;
 use crate::model::{ClientId, Event, Status};
 
 const SHUTTING_DOWN: &str = "the server is shutting down";
@@ -106,7 +106,7 @@ impl Engine {
     pub(crate) fn set_tick_rate(&mut self, rate: u32) -> ServerResult {
         config::validate_tick_rate(rate)?;
         self.state.tick_rate = rate;
-        debug_log!("tick rate set to {rate}");
+        debug!(rate, "tick rate set");
         Ok(())
     }
 
@@ -141,7 +141,7 @@ impl Engine {
     ) -> Result<Flow, ClientError> {
         for frame in Frames::new(bytes) {
             let frame = frame?;
-            debug_log!("[cid {id}] {} : {:?}", frame.kind, frame.payload);
+            debug!(%id, kind = %frame.kind, payload = ?frame.payload, "frame");
             self.modules.dispatch(&mut self.state, out, id, frame)?;
             self.modules.settle(&mut self.state, out);
             if self.state.is_closed(id) {
