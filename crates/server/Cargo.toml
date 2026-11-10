@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 cobalt-format.workspace = true
+cobalt-module.workspace = true
 cobalt-protocol.workspace = true
 
 core_affinity.workspace = true

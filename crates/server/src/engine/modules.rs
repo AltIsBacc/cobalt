@@ -1,15 +1,14 @@
+use cobalt_module::{
+    ClientError, ClientId, Context, GameEvent, Group, Incoming, Module, ModuleInfo, StageKind,
+    Verdict,
+};
 use cobalt_protocol::registry::FinishedConnectingToServer;
 use cobalt_protocol::{C2s, Frame};
 use tracing::{debug, warn};
 
-use super::context::Context;
-use super::error::ClientError;
-use super::event::GameEvent;
-use super::group::Group;
-use super::module::{Incoming, Module, ModuleInfo, StageKind, Verdict};
+use super::backend::Backend;
 use super::outbox::Outbox;
 use super::state::State;
-use crate::model::ClientId;
 
 const MAX_EVENT_ROUNDS: usize = 16;
 
@@ -34,7 +33,8 @@ impl Modules {
         let Some(stage) = state.stage_kind(id) else { return Ok(()) };
         if self.root.handles(stage, frame.kind) {
             let incoming = Incoming { frame, packet: C2s::decode(frame)? };
-            let cx = &mut Context::new(state, out);
+            let mut host = Backend::new(state, out);
+            let cx = &mut Context::new(&mut host);
             if self.root.route(cx, id, stage, &incoming)? == Verdict::Stop {
                 return Ok(());
             }
@@ -44,19 +44,19 @@ impl Modules {
     }
 
     pub(super) fn start(&mut self, state: &mut State, out: &mut Outbox) {
-        self.root.start(&mut Context::new(state, out));
+        self.root.start(&mut Context::new(&mut Backend::new(state, out)));
     }
 
     pub(super) fn stop(&mut self, state: &mut State, out: &mut Outbox) {
-        self.root.stop(&mut Context::new(state, out));
+        self.root.stop(&mut Context::new(&mut Backend::new(state, out)));
     }
 
     pub(super) fn update(&mut self, state: &mut State, out: &mut Outbox) {
-        self.root.update(&mut Context::new(state, out));
+        self.root.update(&mut Context::new(&mut Backend::new(state, out)));
     }
 
     pub(super) fn sync(&mut self, state: &mut State, out: &mut Outbox) {
-        self.root.sync(&mut Context::new(state, out));
+        self.root.sync(&mut Context::new(&mut Backend::new(state, out)));
     }
 
     pub(super) fn settle(&mut self, state: &mut State, out: &mut Outbox) {
@@ -65,7 +65,7 @@ impl Modules {
                 return;
             }
             for event in state.bus.take() {
-                let _ = self.root.event(&mut Context::new(state, out), &event);
+                let _ = self.root.event(&mut Context::new(&mut Backend::new(state, out)), &event);
                 if let GameEvent::PlayerEntering { id } = event {
                     finish_entry(state, out, id);
                 }

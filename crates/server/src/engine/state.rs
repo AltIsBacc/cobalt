@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use cobalt_format::World;
+use cobalt_module::StageKind;
 
 use super::event::Bus;
-use super::module::StageKind;
 use super::session::Session;
 use super::slots::Slots;
 use crate::config::ServerConfig;
@@ -55,6 +55,14 @@ impl State {
         self.slots
             .iter()
             .filter(|(_, session)| session.is_playing())
+            .map(|(id, session)| (id, &session.player))
+    }
+
+    pub(super) fn next_playing(&self, after: Option<ClientId>) -> Option<(ClientId, &Player)> {
+        let start = after.map_or(0, |id| id.index() + 1);
+        self.slots
+            .iter_from(start)
+            .find(|(_, session)| session.is_playing())
             .map(|(id, session)| (id, &session.player))
     }
 

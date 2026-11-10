@@ -4,7 +4,8 @@ use std::fmt;
 pub struct ClientId(u8);
 
 impl ClientId {
-    pub(crate) const fn new(index: u8) -> Self {
+    #[must_use]
+    pub const fn new(index: u8) -> Self {
         Self(index)
     }
 
@@ -13,7 +14,8 @@ impl ClientId {
         self.0
     }
 
-    pub(crate) const fn index(self) -> usize {
+    #[must_use]
+    pub const fn index(self) -> usize {
         self.0 as usize
     }
 }

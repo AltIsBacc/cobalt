@@ -199,6 +199,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cobalt-module"
+version = "0.1.0"
+dependencies = [
+ "cobalt-format",
+ "cobalt-protocol",
+ "thiserror 2.0.18",
+ "tracing",
+]
+
+[[package]]
 name = "cobalt-protocol"
 version = "0.1.0"
 dependencies = [
@@ -211,6 +221,7 @@ name = "cobalt-server"
 version = "0.1.0"
 dependencies = [
  "cobalt-format",
+ "cobalt-module",
  "cobalt-protocol",
  "core_affinity",
  "flate2",

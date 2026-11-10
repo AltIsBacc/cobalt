@@ -1,4 +1,5 @@
-use super::module::StageKind;
+use cobalt_module::StageKind;
+
 use crate::model::Player;
 
 pub(super) struct Session {

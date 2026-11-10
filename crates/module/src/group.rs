@@ -1,11 +1,13 @@
 use tracing::debug;
 
-use super::context::Context;
-use super::error::ClientError;
-use super::event::GameEvent;
-use super::module::{Handled, Incoming, Module, ModuleInfo, StageKind, Subscription, Verdict};
-use super::router::Router;
-use crate::model::ClientId;
+use crate::client::ClientId;
+use crate::context::Context;
+use crate::error::ClientError;
+use crate::event::GameEvent;
+use crate::info::ModuleInfo;
+use crate::module::Module;
+use crate::router::Router;
+use crate::routing::{Handled, Incoming, StageKind, Subscription, Verdict};
 
 pub struct Group {
     info: ModuleInfo,
@@ -28,11 +30,12 @@ impl Group {
         self
     }
 
-    pub(super) fn handles(&self, stage: StageKind, kind: u8) -> bool {
+    #[must_use]
+    pub fn handles(&self, stage: StageKind, kind: u8) -> bool {
         !self.router.route(stage, kind).is_empty()
     }
 
-    pub(super) fn route(
+    pub fn route(
         &mut self,
         cx: &mut Context<'_>,
         from: ClientId,

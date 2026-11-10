@@ -1,13 +1,14 @@
-use super::module::{Module, StageKind};
+use crate::module::Module;
+use crate::routing::StageKind;
 
 const PACKET_KINDS: usize = 256;
 
-pub(super) struct Router {
+pub(crate) struct Router {
     routes: Box<[Box<[usize]>]>,
 }
 
 impl Router {
-    pub(super) fn build(modules: &[Box<dyn Module>]) -> Self {
+    pub(crate) fn build(modules: &[Box<dyn Module>]) -> Self {
         let subscriptions: Vec<_> = modules.iter().map(|module| module.subscriptions()).collect();
 
         let routes = StageKind::ALL
@@ -26,7 +27,7 @@ impl Router {
         Self { routes }
     }
 
-    pub(super) fn route(&self, stage: StageKind, kind: u8) -> &[usize] {
+    pub(crate) fn route(&self, stage: StageKind, kind: u8) -> &[usize] {
         &self.routes[stage.index() * PACKET_KINDS + usize::from(kind)]
     }
 }

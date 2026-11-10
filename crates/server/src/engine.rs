@@ -1,11 +1,7 @@
-mod context;
-mod error;
+mod backend;
 mod event;
-mod group;
-mod module;
 mod modules;
 mod outbox;
-mod router;
 mod session;
 mod slots;
 mod state;
@@ -16,15 +12,14 @@ use std::mem;
 use std::time::Duration;
 
 use cobalt_format::World;
+pub use cobalt_module::{
+    Audience, ClientError, Context, GameEvent, Group, Handled, Incoming, Module, ModuleInfo,
+    StageKind, Subscription, Verdict,
+};
 use cobalt_protocol::registry::SetUserSlot;
 use cobalt_protocol::{Frames, ProtocolError, ProtocolResult};
 use tracing::debug;
 
-pub use self::context::{Audience, Context};
-pub use self::error::ClientError;
-pub use self::event::GameEvent;
-pub use self::group::Group;
-pub use self::module::{Handled, Incoming, Module, ModuleInfo, StageKind, Subscription, Verdict};
 use self::modules::Modules;
 pub(crate) use self::outbox::Outbox;
 use self::session::Session;

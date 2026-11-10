@@ -37,7 +37,11 @@ impl<T> Slots<T> {
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (ClientId, &T)> {
-        self.entries.iter().enumerate().filter_map(|(index, entry)| {
+        self.iter_from(0)
+    }
+
+    pub(crate) fn iter_from(&self, start: usize) -> impl Iterator<Item = (ClientId, &T)> {
+        self.entries.iter().enumerate().skip(start).filter_map(|(index, entry)| {
             Some((ClientId::new(u8::try_from(index).ok()?), entry.as_ref()?))
         })
     }

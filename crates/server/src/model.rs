@@ -1,9 +1,6 @@
-mod client;
 mod event;
-mod player;
 mod status;
 
-pub use client::ClientId;
-pub use event::{Event, Events};
-pub use player::{Item, Player};
+pub use cobalt_module::{ClientId, Event, Item, Player};
+pub use event::Events;
 pub use status::Status;

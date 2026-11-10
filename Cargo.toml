@@ -31,6 +31,7 @@ strip = true
 
 [workspace.dependencies]
 cobalt-format = { path = "crates/format" }
+cobalt-module = { path = "crates/module" }
 cobalt-protocol = { path = "crates/protocol" }
 cobalt-server = { path = "crates/server" }
 
