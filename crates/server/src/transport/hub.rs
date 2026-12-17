@@ -22,6 +22,27 @@ pub(crate) enum PushResult {
     Closed,
 }
 
+#[derive(Debug)]
+pub(crate) enum Chunk {
+    Owned(Vec<u8>),
+    Shared(Arc<[u8]>),
+}
+
+impl Chunk {
+    pub(crate) fn len(&self) -> usize {
+        self.as_ref().len()
+    }
+}
+
+impl AsRef<[u8]> for Chunk {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Shared(bytes) => bytes,
+        }
+    }
+}
+
 struct Mailbox {
     state: Mutex<State>,
     ready: Notify,
@@ -30,7 +51,7 @@ struct Mailbox {
 
 #[derive(Default)]
 struct State {
-    chunks: VecDeque<Vec<u8>>,
+    chunks: VecDeque<Chunk>,
     bytes: usize,
     closed: bool,
 }
@@ -48,8 +69,14 @@ impl Queue {
         )
     }
 
-    pub(crate) fn push(&self, bytes: Vec<u8>) -> PushResult {
-        if bytes.is_empty() {
+    pub(crate) fn push(&self, chunks: Vec<Chunk>) -> PushResult {
+        let Some(added) = chunks
+            .iter()
+            .try_fold(0usize, |sum, chunk| sum.checked_add(chunk.len()))
+        else {
+            return PushResult::Full;
+        };
+        if added == 0 {
             return PushResult::Accepted;
         }
 
@@ -57,7 +84,7 @@ impl Queue {
         if state.closed {
             return PushResult::Closed;
         }
-        let Some(total) = state.bytes.checked_add(bytes.len()) else {
+        let Some(total) = state.bytes.checked_add(added) else {
             return PushResult::Full;
         };
         if total > self.mailbox.limit_bytes {
@@ -65,7 +92,7 @@ impl Queue {
         }
 
         state.bytes = total;
-        state.chunks.push_back(bytes);
+        state.chunks.extend(chunks);
         drop(state);
         self.mailbox.ready.notify_one();
         PushResult::Accepted
@@ -85,7 +112,7 @@ impl Drop for Queue {
 }
 
 impl Inbox {
-    pub(crate) async fn recv(&self, chunks: &mut Vec<Vec<u8>>) -> bool {
+    pub(crate) async fn recv(&self, chunks: &mut Vec<Chunk>) -> bool {
         loop {
             let notified = self.mailbox.ready.notified();
             tokio::pin!(notified);

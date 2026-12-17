@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use cobalt_format::World;
 use cobalt_protocol::{Frame, S2c};
 
@@ -91,6 +93,10 @@ impl<'a> Context<'a> {
 
     pub fn relay(&mut self, to: ClientId, frames: &[u8]) {
         self.host.relay(to, frames);
+    }
+
+    pub fn relay_shared(&mut self, to: ClientId, frames: Arc<[u8]>) {
+        self.host.relay_shared(to, frames);
     }
 
     pub fn broadcast(&mut self, audience: Audience, packet: S2c<'_>) {

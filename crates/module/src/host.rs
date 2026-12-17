@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use cobalt_format::World;
 use cobalt_protocol::{Frame, S2c};
 
@@ -47,6 +49,10 @@ pub trait Host {
     fn forward(&mut self, audience: Audience, frame: Frame<'_>) -> Result<(), ClientError>;
 
     fn relay(&mut self, to: ClientId, frames: &[u8]);
+
+    fn relay_shared(&mut self, to: ClientId, frames: Arc<[u8]>) {
+        self.relay(to, &frames);
+    }
 
     fn relay_to(&mut self, audience: Audience, frames: &[u8]);
 

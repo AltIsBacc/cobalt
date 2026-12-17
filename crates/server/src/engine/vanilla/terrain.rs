@@ -198,7 +198,7 @@ impl TerrainModule {
         self.sections.ensure(cx.world(), &pending)?;
         for &section in &pending {
             if let Some(packet) = self.sections.packet(section) {
-                cx.relay(id, packet);
+                cx.relay_shared(id, packet);
             }
         }
         cx.send(id, frame.into())

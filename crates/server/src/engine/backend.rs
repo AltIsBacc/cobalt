@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use cobalt_format::World;
 use cobalt_module::{
     Audience, ClientError, ClientId, Event, GameEvent, Hook, Host, Player, StageKind,
@@ -91,6 +93,10 @@ impl Host for Backend<'_> {
 
     fn relay(&mut self, to: ClientId, frames: &[u8]) {
         self.out.relay(to, frames);
+    }
+
+    fn relay_shared(&mut self, to: ClientId, frames: Arc<[u8]>) {
+        self.out.relay_shared(to, frames);
     }
 
     fn relay_to(&mut self, audience: Audience, frames: &[u8]) {

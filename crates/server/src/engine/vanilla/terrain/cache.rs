@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use cobalt_format::World;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use tracing::warn;
@@ -6,7 +8,7 @@ use super::{Atlas, Section, encode};
 use crate::engine::ClientError;
 
 pub(super) struct Cache {
-    packets: Atlas<Option<Box<[u8]>>>,
+    packets: Atlas<Option<Arc<[u8]>>>,
 }
 
 impl Cache {
@@ -19,8 +21,8 @@ impl Cache {
         cache
     }
 
-    pub(super) fn packet(&self, section: Section) -> Option<&[u8]> {
-        self.packets[section].as_deref()
+    pub(super) fn packet(&self, section: Section) -> Option<Arc<[u8]>> {
+        self.packets[section].clone()
     }
 
     pub(super) fn invalidate(&mut self, section: Section) {
@@ -49,7 +51,7 @@ impl Cache {
         let mut outcome = Ok(());
         for (section, packet) in encoded {
             match packet {
-                Ok(packet) => self.packets[section] = Some(packet),
+                Ok(packet) => self.packets[section] = Some(Arc::from(packet)),
                 Err(error) => outcome = outcome.and(Err(error)),
             }
         }

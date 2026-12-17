@@ -13,7 +13,7 @@ use tokio::task::JoinHandle;
 use tokio::time;
 use tracing::debug;
 
-use super::hub::{Hub, Inbox, Queue, Traffic, stopped};
+use super::hub::{Chunk, Hub, Inbox, Queue, Traffic, stopped};
 use crate::engine::Admission;
 use crate::model::ClientId;
 
@@ -195,13 +195,13 @@ async fn write_loop(mut writer: OwnedWriteHalf, inbox: Inbox, peer: SocketAddr) 
     let mut batch = Vec::new();
 
     while inbox.recv(&mut chunks).await {
-        let bytes: usize = chunks.iter().map(Vec::len).sum();
+        let bytes: usize = chunks.iter().map(Chunk::len).sum();
         let written = match chunks.as_slice() {
-            [chunk] => writer.write_all(chunk).await,
+            [chunk] => writer.write_all(chunk.as_ref()).await,
             _ => {
                 batch.clear();
                 for chunk in &chunks {
-                    batch.extend_from_slice(chunk);
+                    batch.extend_from_slice(chunk.as_ref());
                 }
                 writer.write_all(&batch).await
             }
