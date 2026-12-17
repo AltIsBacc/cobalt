@@ -2,6 +2,7 @@ mod cache;
 mod encode;
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::mem;
 use std::ops::{Index, IndexMut, Range};
 
@@ -11,6 +12,7 @@ use cobalt_protocol::registry::{
     CompleteConnectionAndSpawn, PlayerControls, RequestEssentialTiles, SectionTileFrame, Status,
 };
 use cobalt_protocol::{C2s, NetworkText, Packet};
+use tracing::debug;
 
 use self::cache::Cache;
 use super::world_info::narrow;
@@ -27,6 +29,7 @@ const SECTION_HEIGHT: usize = 150;
 const RADIUS_X: usize = 2;
 const RADIUS_Y: usize = 1;
 const STATUS_TEXT: &str = "LegacyInterface.44";
+const STREAM_BUDGET_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Section {
@@ -107,6 +110,10 @@ impl Streamed {
         self.cells.fill(false);
     }
 
+    fn is_sent(&self, section: Section) -> bool {
+        self[section]
+    }
+
     fn claim(&mut self, section: Section) -> bool {
         !mem::replace(&mut self[section], true)
     }
@@ -137,6 +144,10 @@ impl Window {
         self.columns.len() * self.rows.len()
     }
 
+    fn contains(&self, section: Section) -> bool {
+        self.columns.contains(&section.column) && self.rows.contains(&section.row)
+    }
+
     fn sections(&self) -> impl Iterator<Item = Section> {
         self.columns
             .clone()
@@ -144,8 +155,59 @@ impl Window {
     }
 }
 
+struct Stream {
+    sent: Streamed,
+    pending: VecDeque<Section>,
+    joining: bool,
+    tick: u64,
+    spent: usize,
+}
+
+impl Stream {
+    fn new(size: Size) -> Self {
+        Self {
+            sent: Streamed::unsent(size),
+            pending: VecDeque::new(),
+            joining: false,
+            tick: 0,
+            spent: 0,
+        }
+    }
+
+    fn restart(&mut self, window: &Window, tick: u64) {
+        self.sent.reset();
+        self.pending.clear();
+        self.joining = true;
+        self.tick = tick;
+        self.spent = 0;
+        self.enqueue(window);
+    }
+
+    fn enqueue(&mut self, window: &Window) {
+        self.pending.retain(|section| window.contains(*section));
+        for section in window.sections() {
+            if !self.sent.is_sent(section) && !self.pending.contains(&section) {
+                self.pending.push_back(section);
+            }
+        }
+    }
+
+    fn reset_budget(&mut self, tick: u64) {
+        if self.tick != tick {
+            self.tick = tick;
+            self.spent = 0;
+        }
+    }
+
+    fn abandon(&mut self) {
+        self.pending.clear();
+        self.joining = false;
+        self.spent = 0;
+    }
+}
+
 pub(super) struct TerrainModule {
-    streams: Box<[Streamed]>,
+    streams: Box<[Stream]>,
     sections: Cache,
 }
 
@@ -153,7 +215,7 @@ impl TerrainModule {
     pub(super) fn new(world: &World, config: &ServerConfig) -> Self {
         let size = world.header.size;
         Self {
-            streams: (0..config.max_players).map(|_| Streamed::unsent(size)).collect(),
+            streams: (0..config.max_players).map(|_| Stream::new(size)).collect(),
             sections: Cache::warmed(world),
         }
     }
@@ -165,7 +227,9 @@ impl TerrainModule {
         controls: &PlayerControls<'_>,
     ) -> Result<(), ClientError> {
         let window = Window::around(cx.world().header.size, tile(controls.x), tile(controls.y));
-        self.stream(cx, id, &window)
+        self.streams[id.index()].enqueue(&window);
+        self.flush(cx, id)?;
+        self.complete(cx, id)
     }
 
     fn spawn(&mut self, cx: &mut Context<'_>, id: ClientId) -> Result<(), ClientError> {
@@ -179,29 +243,50 @@ impl TerrainModule {
             flags: 0,
         };
         cx.send(id, status.into())?;
-        self.streams[id.index()].reset();
-        self.stream(cx, id, &window)?;
-        cx.send(id, CompleteConnectionAndSpawn {}.into())
+        self.streams[id.index()].restart(&window, cx.tick());
+        self.flush(cx, id)?;
+        self.complete(cx, id)
     }
 
-    fn stream(
-        &mut self,
-        cx: &mut Context<'_>,
-        id: ClientId,
-        window: &Window,
-    ) -> Result<(), ClientError> {
-        let streamed = &mut self.streams[id.index()];
-        let pending: Vec<Section> =
-            window.sections().filter(|&section| streamed.claim(section)).collect();
-        let Some(frame) = frame(&pending) else { return Ok(()) };
-
+    fn flush(&mut self, cx: &mut Context<'_>, id: ClientId) -> Result<(), ClientError> {
+        let pending: Vec<Section> = self.streams[id.index()].pending.iter().copied().collect();
         self.sections.ensure(cx.world(), &pending)?;
-        for &section in &pending {
-            if let Some(packet) = self.sections.packet(section) {
-                cx.relay_shared(id, packet);
+
+        let tick = cx.tick();
+        let stream = &mut self.streams[id.index()];
+        stream.reset_budget(tick);
+        let mut sent = Vec::new();
+
+        while let Some(&section) = stream.pending.front() {
+            let Some(packet) = self.sections.packet(section) else {
+                stream.pending.pop_front();
+                continue;
+            };
+            let bytes = packet.len();
+            if stream.spent > 0 && stream.spent.saturating_add(bytes) > STREAM_BUDGET_BYTES {
+                break;
             }
+
+            stream.pending.pop_front();
+            cx.relay_shared(id, packet);
+            stream.sent.claim(section);
+            stream.spent = stream.spent.saturating_add(bytes);
+            sent.push(section);
         }
-        cx.send(id, frame.into())
+
+        if let Some(frame) = frame(&sent) {
+            cx.send(id, frame.into())?;
+        }
+        Ok(())
+    }
+
+    fn complete(&mut self, cx: &mut Context<'_>, id: ClientId) -> Result<(), ClientError> {
+        let stream = &mut self.streams[id.index()];
+        if !stream.joining || !stream.pending.is_empty() {
+            return Ok(());
+        }
+        stream.joining = false;
+        cx.send(id, CompleteConnectionAndSpawn {}.into())
     }
 }
 
@@ -237,6 +322,27 @@ impl Module for TerrainModule {
             }
         }
         Ok(())
+    }
+
+    fn update(&mut self, cx: &mut Context<'_>) {
+        for index in 0..self.streams.len() {
+            let active = !self.streams[index].pending.is_empty() || self.streams[index].joining;
+            if !active {
+                continue;
+            }
+
+            let id = ClientId::new(index as u8);
+            if cx.stage(id).is_none() {
+                self.streams[index].abandon();
+                continue;
+            }
+
+            let result = self.flush(cx, id).and_then(|()| self.complete(cx, id));
+            if let Err(error) = result {
+                debug!(%id, %error, "terrain stream failed");
+                self.streams[index].abandon();
+            }
+        }
     }
 }
 
