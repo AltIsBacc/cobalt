@@ -18,6 +18,7 @@ use crate::engine::Admission;
 use crate::model::ClientId;
 
 const READ_CHUNK_LEN: usize = 4096;
+const DIRECT_WRITE_BYTES: usize = 16 * 1024;
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 const INCOMPATIBLE_VERSION: &str = "incompatible client version";
 
@@ -192,20 +193,11 @@ async fn refuse(writer: &mut OwnedWriteHalf, reason: &str, peer: SocketAddr) {
 
 async fn write_loop(mut writer: OwnedWriteHalf, inbox: Inbox, peer: SocketAddr) {
     let mut chunks = Vec::new();
-    let mut batch = Vec::new();
+    let mut batch = Vec::with_capacity(DIRECT_WRITE_BYTES);
 
     while inbox.recv(&mut chunks).await {
         let bytes: usize = chunks.iter().map(Chunk::len).sum();
-        let written = match chunks.as_slice() {
-            [chunk] => writer.write_all(chunk.as_ref()).await,
-            _ => {
-                batch.clear();
-                for chunk in &chunks {
-                    batch.extend_from_slice(chunk.as_ref());
-                }
-                writer.write_all(&batch).await
-            }
-        };
+        let written = write_chunks(&mut writer, &chunks, &mut batch).await;
         inbox.finish(bytes);
         chunks.clear();
 
@@ -218,4 +210,34 @@ async fn write_loop(mut writer: OwnedWriteHalf, inbox: Inbox, peer: SocketAddr) 
     if let Err(error) = writer.shutdown().await {
         debug!(%peer, %error, "shutdown failed");
     }
+}
+
+async fn write_chunks(
+    writer: &mut OwnedWriteHalf,
+    chunks: &[Chunk],
+    batch: &mut Vec<u8>,
+) -> io::Result<()> {
+    batch.clear();
+    for chunk in chunks {
+        let bytes = chunk.as_ref();
+        if matches!(chunk, Chunk::Shared(_)) || bytes.len() >= DIRECT_WRITE_BYTES {
+            flush_batch(writer, batch).await?;
+            writer.write_all(bytes).await?;
+        } else {
+            if !batch.is_empty() && batch.len() + bytes.len() > DIRECT_WRITE_BYTES {
+                flush_batch(writer, batch).await?;
+            }
+            batch.extend_from_slice(bytes);
+        }
+    }
+    flush_batch(writer, batch).await
+}
+
+async fn flush_batch(writer: &mut OwnedWriteHalf, batch: &mut Vec<u8>) -> io::Result<()> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    writer.write_all(batch).await?;
+    batch.clear();
+    Ok(())
 }
