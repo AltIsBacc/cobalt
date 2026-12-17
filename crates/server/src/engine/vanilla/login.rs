@@ -2,10 +2,10 @@ use cobalt_protocol::Packet;
 use cobalt_protocol::registry::{RequestEssentialTiles, RequestWorldData};
 use tracing::debug;
 
-use super::{LATE, roster};
+use super::{LATE, roster, world_info};
 use crate::engine::{
     ClientError, Context, Handled, Incoming, LoginEvent, Module, StageKind, Subscription, Topic,
-    Topics, Verdict, world_info,
+    Topics, Verdict,
 };
 use crate::model::{ClientId, Event};
 

@@ -8,7 +8,7 @@ use flate2::write::DeflateEncoder;
 
 use super::Region;
 use crate::engine::ClientError;
-use crate::engine::world_info::narrow;
+use crate::engine::vanilla::world_info::narrow;
 
 pub(super) fn packet(
     world: &World,

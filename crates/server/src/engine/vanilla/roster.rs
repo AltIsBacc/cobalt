@@ -6,8 +6,8 @@ use cobalt_protocol::registry::{
 use cobalt_protocol::{C2s, Frame, HEADER_LEN, Packet, ProtocolResult, S2c};
 
 use super::LATE;
+use super::world_info::narrow;
 use crate::config::ServerConfig;
-use crate::engine::world_info::narrow;
 use crate::engine::{
     Audience, ClientError, Context, GameEvent, Handled, Incoming, Module, StageKind, Subscription,
     Topic, Topics, Verdict,

@@ -1,7 +1,7 @@
 use cobalt_protocol::registry::{RequestSign, UpdateSign};
 use cobalt_protocol::{C2s, Packet};
 
-use crate::engine::world_info::narrow;
+use super::world_info::narrow;
 use crate::engine::{
     Audience, ClientError, Context, GameEvent, Handled, Incoming, Module, Subscription, Topics,
     Verdict,

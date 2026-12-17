@@ -11,6 +11,7 @@ mod roster;
 mod sign;
 mod terrain;
 mod tiles;
+mod world_info;
 
 use cobalt_format::World;
 

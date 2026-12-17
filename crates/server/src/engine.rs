@@ -10,7 +10,6 @@ mod session;
 mod slots;
 mod state;
 mod vanilla;
-mod world_info;
 
 use std::mem;
 use std::time::Duration;
@@ -53,6 +52,7 @@ pub(crate) struct Engine {
 }
 
 impl Engine {
+    #[cfg(test)]
     pub(crate) fn new(world: World, config: &ServerConfig) -> Self {
         Self::with_modules(world, config, Vec::new())
     }

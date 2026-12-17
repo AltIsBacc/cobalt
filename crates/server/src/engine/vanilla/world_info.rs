@@ -1,3 +1,5 @@
+//! World-to-protocol bridge for the world information packet.
+
 use std::collections::BTreeSet;
 
 use cobalt_format::World;

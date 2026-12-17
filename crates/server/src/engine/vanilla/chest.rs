@@ -2,7 +2,7 @@ use cobalt_format::world::item::Item;
 use cobalt_protocol::registry::{ActiveChest, OpenChest, SyncPlayerChestIndex, UpdateChestItem};
 use cobalt_protocol::{C2s, ChestName, Packet};
 
-use crate::engine::world_info::narrow;
+use super::world_info::narrow;
 use crate::engine::{
     Audience, ClientError, Context, Handled, Incoming, Module, Subscription, Topics, Verdict,
 };

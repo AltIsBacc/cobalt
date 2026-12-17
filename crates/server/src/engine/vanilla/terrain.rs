@@ -13,8 +13,8 @@ use cobalt_protocol::registry::{
 use cobalt_protocol::{C2s, NetworkText, Packet};
 
 use self::cache::Cache;
+use super::world_info::narrow;
 use crate::config::ServerConfig;
-use crate::engine::world_info::narrow;
 use crate::engine::{
     ClientError, Context, GameEvent, Handled, Incoming, Module, StageKind, Subscription, Topic,
     Topics, Verdict,

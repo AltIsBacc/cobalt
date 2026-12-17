@@ -3,7 +3,7 @@ use cobalt_protocol::{C2s, Frame, Packet};
 
 use super::drops;
 use super::terrain::TILE_PIXELS;
-use crate::engine::world_info::narrow;
+use super::world_info::narrow;
 use crate::engine::{
     Audience, ClientError, Context, GameEvent, Handled, Incoming, Module, Subscription, Topic,
     Topics, Verdict,
