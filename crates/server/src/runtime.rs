@@ -1,3 +1,5 @@
+//! Server thread, handle and watchdog.
+
 mod handle;
 mod server;
 mod watchdog;

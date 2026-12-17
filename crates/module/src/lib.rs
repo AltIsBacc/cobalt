@@ -1,3 +1,5 @@
+//! Module API: hooks, commands, routing and shared player types.
+
 mod audience;
 mod client;
 mod command;

@@ -1,3 +1,5 @@
+//! Shared public types: client ids, events, players and status.
+
 mod event;
 mod status;
 

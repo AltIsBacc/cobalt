@@ -1,3 +1,5 @@
+//! Tick loop, module routing, sessions and outbound traffic.
+
 mod backend;
 mod cobalt;
 mod console;

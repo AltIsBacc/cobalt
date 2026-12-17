@@ -1,3 +1,5 @@
+//! Vanilla Terraria gameplay modules.
+
 mod chat;
 mod chest;
 mod clock;

@@ -1,3 +1,5 @@
+//! Server configuration and validation.
+
 use std::net::SocketAddr;
 use std::time::Duration;
 

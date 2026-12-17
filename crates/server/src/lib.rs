@@ -1,3 +1,5 @@
+//! Cobalt game server: shared state, engine, transport and runtime.
+
 mod config;
 mod engine;
 mod error;

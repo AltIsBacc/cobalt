@@ -1,3 +1,5 @@
+//! Terraria network protocol: framing, codecs, packets and registry.
+
 #[macro_use]
 mod macros;
 
