@@ -15,7 +15,7 @@ use crate::config::ServerConfig;
 use crate::engine::{Admission, Engine, Flow, Module, Outbox};
 use crate::error::{ServerError, ServerResult};
 use crate::model::{Event, Status};
-use crate::transport::{Hub, Listener, Queue, Traffic};
+use crate::transport::{Hub, Listener, PushResult, Queue, Traffic};
 
 const CONTROL_CAPACITY: usize = 8;
 const TRAFFIC_CAPACITY: usize = 1024;
@@ -68,6 +68,7 @@ impl Server {
                 shutdown: shutdown_signal,
                 handshake_timeout: config.handshake_timeout,
                 outbound_capacity: config.outbound_capacity,
+                outbound_limit_bytes: config.outbound_limit_bytes,
             },
             started: Instant::now(),
             engine_core: config.engine_core,
@@ -225,9 +226,17 @@ impl Server {
         outbox.drain(
             |to, bytes| {
                 let slot = &mut queues[to.index()];
-                if slot.as_ref().is_some_and(|queue| queue.try_send(bytes).is_err()) {
-                    debug!(%to, "dropped: outbound queue is full or closed");
-                    *slot = None;
+                let Some(queue) = slot.as_ref() else { return };
+                match queue.push(bytes) {
+                    PushResult::Accepted => {}
+                    PushResult::Closed => {
+                        debug!(%to, "dropped: outbound queue is closed");
+                        *slot = None;
+                    }
+                    PushResult::Full => {
+                        debug!(%to, "dropped: outbound byte limit exceeded");
+                        *slot = None;
+                    }
                 }
             },
             |event| {

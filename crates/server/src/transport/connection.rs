@@ -8,17 +8,16 @@ use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time;
 use tracing::debug;
 
-use super::hub::{Hub, Inbox, Traffic, stopped};
+use super::hub::{Hub, Inbox, Queue, Traffic, stopped};
 use crate::engine::Admission;
 use crate::model::ClientId;
 
 const READ_CHUNK_LEN: usize = 4096;
-const WRITE_BATCH_LEN: usize = 64;
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 const INCOMPATIBLE_VERSION: &str = "incompatible client version";
 
@@ -89,7 +88,7 @@ pub(crate) async fn serve(socket: TcpStream, peer: SocketAddr, mut hub: Hub) {
         return;
     }
 
-    let (queue, inbox) = mpsc::channel(hub.outbound_capacity);
+    let (queue, inbox) = Queue::new(hub.outbound_limit_bytes, hub.outbound_capacity);
     let (reply, admission) = oneshot::channel();
     if hub.traffic.send(Traffic::Join { queue, reply }).await.is_err() {
         return;
@@ -191,11 +190,12 @@ async fn refuse(writer: &mut OwnedWriteHalf, reason: &str, peer: SocketAddr) {
     }
 }
 
-async fn write_loop(mut writer: OwnedWriteHalf, mut inbox: Inbox, peer: SocketAddr) {
-    let mut chunks = Vec::with_capacity(WRITE_BATCH_LEN);
+async fn write_loop(mut writer: OwnedWriteHalf, inbox: Inbox, peer: SocketAddr) {
+    let mut chunks = Vec::new();
     let mut batch = Vec::new();
 
-    while inbox.recv_many(&mut chunks, WRITE_BATCH_LEN).await > 0 {
+    while inbox.recv(&mut chunks).await {
+        let bytes: usize = chunks.iter().map(Vec::len).sum();
         let written = match chunks.as_slice() {
             [chunk] => writer.write_all(chunk).await,
             _ => {
@@ -206,6 +206,7 @@ async fn write_loop(mut writer: OwnedWriteHalf, mut inbox: Inbox, peer: SocketAd
                 writer.write_all(&batch).await
             }
         };
+        inbox.finish(bytes);
         chunks.clear();
 
         if let Err(error) = written {
