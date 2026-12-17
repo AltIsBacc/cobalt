@@ -1,7 +1,10 @@
+#![allow(dead_code)]
+
 use cobalt_format::World;
 use cobalt_module::{Group, Module, ModuleInfo};
 
 use crate::ServerConfig;
+use crate::engine::vanilla::LATE;
 
 mod command;
 
@@ -16,6 +19,6 @@ pub(super) fn module(world: &World, config: &ServerConfig) -> Group {
     Group::new(info, submodules(world, config)).with_priority(LATE)
 }
 
-pub(super) fn submodules(world: &World, config: &ServerConfig) -> Vec<Box<dyn Module>> {
-
+pub(super) fn submodules(_world: &World, _config: &ServerConfig) -> Vec<Box<dyn Module>> {
+    Vec::new()
 }
