@@ -61,7 +61,6 @@ impl Module for ChatModule {
             }
         }
 
-        
         Ok(())
     }
 }
