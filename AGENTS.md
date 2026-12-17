@@ -37,4 +37,5 @@ Shared by Codex and Claude Code. Every line here should change what you do.
 
 ## Lessons
 <!-- Newest on top. Delete what no longer applies. -->
+- When committing, commit as the repo owner with the repo email, write no co-author footer, and split changes into separate logical commits.
 - When delivering patches, never compile and never write tests.
