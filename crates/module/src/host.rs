@@ -5,6 +5,7 @@ use crate::audience::Audience;
 use crate::client::ClientId;
 use crate::error::ClientError;
 use crate::event::{Event, GameEvent};
+use crate::hook::Hook;
 use crate::player::Player;
 use crate::routing::StageKind;
 
@@ -12,6 +13,8 @@ pub trait Host {
     fn tick(&self) -> u64;
 
     fn tick_rate(&self) -> u32;
+
+    fn set_tick_rate(&mut self, rate: u32) -> Result<(), String>;
 
     fn world(&self) -> &World;
 
@@ -50,6 +53,8 @@ pub trait Host {
     fn emit(&mut self, event: GameEvent);
 
     fn publish(&mut self, event: Event);
+
+    fn fire(&mut self, hook: Hook);
 
     fn advance(&mut self, id: ClientId);
 

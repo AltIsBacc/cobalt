@@ -1,10 +1,13 @@
 use cobalt_format::World;
-use cobalt_module::{Audience, ClientError, ClientId, Event, GameEvent, Host, Player, StageKind};
+use cobalt_module::{
+    Audience, ClientError, ClientId, Event, GameEvent, Hook, Host, Player, StageKind,
+};
 use cobalt_protocol::registry::Disconnect;
 use cobalt_protocol::{Frame, NetworkText, S2c};
 
 use super::outbox::Outbox;
 use super::state::State;
+use crate::config;
 
 pub(super) struct Backend<'a> {
     state: &'a mut State,
@@ -24,6 +27,12 @@ impl Host for Backend<'_> {
 
     fn tick_rate(&self) -> u32 {
         self.state.tick_rate
+    }
+
+    fn set_tick_rate(&mut self, rate: u32) -> Result<(), String> {
+        config::validate_tick_rate(rate).map_err(|error| error.to_string())?;
+        self.state.tick_rate = rate;
+        Ok(())
     }
 
     fn world(&self) -> &World {
@@ -94,6 +103,10 @@ impl Host for Backend<'_> {
 
     fn publish(&mut self, event: Event) {
         self.out.emit(event);
+    }
+
+    fn fire(&mut self, hook: Hook) {
+        self.state.bus.fire(hook);
     }
 
     fn advance(&mut self, id: ClientId) {

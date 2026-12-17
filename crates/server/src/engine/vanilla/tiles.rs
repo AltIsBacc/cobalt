@@ -5,7 +5,8 @@ use cobalt_protocol::registry::{DoorToggle, ModifyTile};
 use cobalt_protocol::{C2s, Frame, Packet};
 
 use crate::engine::{
-    Audience, ClientError, Context, GameEvent, Handled, Incoming, Module, Subscription, Verdict,
+    Audience, ClientError, Context, GameEvent, Handled, Incoming, Module, Subscription, Topics,
+    Verdict,
 };
 use crate::model::ClientId;
 
@@ -21,6 +22,10 @@ pub(super) struct TilesModule;
 impl Module for TilesModule {
     fn name(&self) -> &'static str {
         "tiles"
+    }
+
+    fn topics(&self) -> Topics {
+        Topics::NONE
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {

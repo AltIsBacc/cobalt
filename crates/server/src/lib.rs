@@ -6,12 +6,13 @@ mod runtime;
 mod transport;
 
 pub use cobalt_format as format;
+pub use cobalt_module::{Action, Commands, action, brigadier};
 pub use cobalt_protocol as protocol;
 
 pub use config::ServerConfig;
 pub use engine::{
-    Audience, ClientError, Context, GameEvent, Group, Handled, Incoming, Module, ModuleInfo,
-    StageKind, Subscription, Verdict,
+    Audience, ChatEvent, ClientError, CommandEvent, Context, GameEvent, Group, Handled, Incoming,
+    LoginEvent, Module, ModuleInfo, Sender, StageKind, Subscription, Topic, Topics, Verdict,
 };
 pub use error::{ServerError, ServerResult};
 pub use model::{ClientId, Event, Events, Item, Player, Status};

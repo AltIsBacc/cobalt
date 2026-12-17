@@ -4,7 +4,7 @@ use cobalt_protocol::{C2s, ChestName, Packet};
 
 use crate::engine::world_info::narrow;
 use crate::engine::{
-    Audience, ClientError, Context, Handled, Incoming, Module, Subscription, Verdict,
+    Audience, ClientError, Context, Handled, Incoming, Module, Subscription, Topics, Verdict,
 };
 use crate::model::ClientId;
 
@@ -16,6 +16,10 @@ pub(super) struct ChestModule;
 impl Module for ChestModule {
     fn name(&self) -> &'static str {
         "chests"
+    }
+
+    fn topics(&self) -> Topics {
+        Topics::NONE
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {

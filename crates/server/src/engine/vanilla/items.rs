@@ -5,7 +5,8 @@ use super::drops;
 use super::terrain::TILE_PIXELS;
 use crate::engine::world_info::narrow;
 use crate::engine::{
-    Audience, ClientError, Context, GameEvent, Handled, Incoming, Module, Subscription, Verdict,
+    Audience, ClientError, Context, GameEvent, Handled, Incoming, Module, Subscription, Topic,
+    Topics, Verdict,
 };
 use crate::model::ClientId;
 
@@ -212,6 +213,10 @@ impl ItemsModule {
 impl Module for ItemsModule {
     fn name(&self) -> &'static str {
         "items"
+    }
+
+    fn topics(&self) -> Topics {
+        Topics::from([Topic::PlayerEntering, Topic::PlayerLeft, Topic::TileBroken])
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {

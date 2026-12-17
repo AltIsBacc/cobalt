@@ -16,7 +16,8 @@ use self::cache::Cache;
 use crate::config::ServerConfig;
 use crate::engine::world_info::narrow;
 use crate::engine::{
-    ClientError, Context, GameEvent, Handled, Incoming, Module, StageKind, Subscription, Verdict,
+    ClientError, Context, GameEvent, Handled, Incoming, Module, StageKind, Subscription, Topic,
+    Topics, Verdict,
 };
 use crate::model::ClientId;
 
@@ -207,6 +208,10 @@ impl TerrainModule {
 impl Module for TerrainModule {
     fn name(&self) -> &'static str {
         "terrain"
+    }
+
+    fn topics(&self) -> Topics {
+        Topics::from([Topic::TileChanged])
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {

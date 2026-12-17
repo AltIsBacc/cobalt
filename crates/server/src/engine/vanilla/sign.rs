@@ -3,7 +3,8 @@ use cobalt_protocol::{C2s, Packet};
 
 use crate::engine::world_info::narrow;
 use crate::engine::{
-    Audience, ClientError, Context, GameEvent, Handled, Incoming, Module, Subscription, Verdict,
+    Audience, ClientError, Context, GameEvent, Handled, Incoming, Module, Subscription, Topics,
+    Verdict,
 };
 use crate::model::ClientId;
 
@@ -14,6 +15,10 @@ pub(super) struct SignModule;
 impl Module for SignModule {
     fn name(&self) -> &'static str {
         "signs"
+    }
+
+    fn topics(&self) -> Topics {
+        Topics::NONE
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {

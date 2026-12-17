@@ -1,14 +1,9 @@
-use std::fmt;
-
 use anyhow::Result;
-use async_trait::async_trait;
 use cobalt_server::RunningServer;
 use derive_more::derive::{Constructor, Deref, DerefMut};
-use rustyrepl::{Repl, ReplCommandProcessor};
+use inquire::InquireError;
 
-use crate::server::console::commands::{Cli, ConsoleCommand};
-
-pub mod commands;
+const PROMPT: &str = ">>";
 
 #[derive(Constructor, Deref, DerefMut)]
 pub struct ServerConsole(RunningServer);
@@ -20,43 +15,23 @@ impl ServerConsole {
         }
 
         let handle = self.handle().clone();
-        let mut repl = Repl::<Cli>::new(Box::new(self), None, Some(">> ".to_owned()))?;
-        repl.process().await?;
-
-        handle.shutdown().await?;
-        Ok(())
-    }
-}
-
-impl fmt::Debug for ServerConsole {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl ReplCommandProcessor<Cli> for ServerConsole {
-    fn is_quit(&self, command: &str) -> bool {
-        matches!(command, "exit" | "exit-nosave" | "q")
-    }
-
-    async fn process_command(&self, command: Cli) -> Result<()> {
-        match command.command {
-            ConsoleCommand::Status => {
-                let status = self.handle().status().await?;
-                println!(
-                    "{}: {}/{} players, {} tps, {} ticks, up {:.0?}",
-                    status.world_name,
-                    status.players,
-                    status.max_players,
-                    status.tick_rate,
-                    status.ticks,
-                    status.uptime,
-                );
+        loop {
+            let prompt = tokio::task::spawn_blocking(|| inquire::Text::new(PROMPT).prompt());
+            let line = match prompt.await? {
+                Ok(line) => line,
+                Err(InquireError::OperationCanceled | InquireError::OperationInterrupted) => break,
+                Err(error) => return Err(error.into()),
+            };
+            let line = line.trim();
+            if matches!(line, "exit" | "exit-nosave" | "q") {
+                break;
             }
-            ConsoleCommand::Tick { rate } => self.handle().set_tick_rate(rate).await?,
+            for output in handle.command(line).await? {
+                println!("{output}");
+            }
         }
 
+        handle.shutdown().await?;
         Ok(())
     }
 }

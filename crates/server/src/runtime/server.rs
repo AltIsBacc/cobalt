@@ -167,8 +167,8 @@ impl Server {
             Control::Status(reply) => {
                 let _ = reply.send(self.status());
             }
-            Control::SetTickRate { rate, reply } => {
-                let _ = reply.send(self.set_tick_rate(rate));
+            Control::Command { line, reply } => {
+                let _ = reply.send(self.command(&line));
             }
             Control::Shutdown(reply) => {
                 let closed = self.close();
@@ -253,11 +253,13 @@ impl Server {
         Ok(self.engine.status(self.started.elapsed()))
     }
 
-    fn set_tick_rate(&mut self, rate: u32) -> ServerResult {
+    fn command(&mut self, line: &str) -> ServerResult<Vec<String>> {
         if !self.engine.is_open() {
             return Err(ServerError::Stopped);
         }
-        self.engine.set_tick_rate(rate)
+        let output = self.engine.command(line, &mut self.outbox);
+        self.flush();
+        Ok(output)
     }
 }
 
@@ -347,14 +349,14 @@ mod tests {
         let running = Server::spawn(world(), config(1)).unwrap();
         let handle = running.handle().clone();
 
-        assert!(matches!(handle.set_tick_rate(0).await, Err(ServerError::InvalidConfig(_))));
+        assert!(matches!(handle.command("tick 0").await, Err(ServerError::InvalidConfig(_))));
         assert!(matches!(
-            handle.set_tick_rate(ServerConfig::MAX_TICK_RATE + 1).await,
+            handle.command(format!("tick {}", ServerConfig::MAX_TICK_RATE + 1)).await,
             Err(ServerError::InvalidConfig(_))
         ));
         assert_eq!(handle.status().await.unwrap().tick_rate, 60);
 
-        handle.set_tick_rate(10).await.unwrap();
+        handle.command("tick 10").await.unwrap();
         assert_eq!(handle.status().await.unwrap().tick_rate, 10);
         running.shutdown().await.unwrap();
     }
@@ -365,7 +367,7 @@ mod tests {
         let handle = running.handle().clone();
         running.shutdown().await.unwrap();
 
-        assert!(matches!(handle.set_tick_rate(30).await, Err(ServerError::Stopped)));
+        assert!(matches!(handle.command("tick 30").await, Err(ServerError::Stopped)));
         assert!(matches!(handle.status().await, Err(ServerError::Stopped)));
     }
 

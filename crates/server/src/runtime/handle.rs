@@ -5,7 +5,7 @@ use crate::model::{Event, Events, Status};
 
 pub(crate) enum Control {
     Status(oneshot::Sender<ServerResult<Status>>),
-    SetTickRate { rate: u32, reply: oneshot::Sender<ServerResult> },
+    Command { line: String, reply: oneshot::Sender<ServerResult<Vec<String>>> },
     Shutdown(oneshot::Sender<ServerResult>),
 }
 
@@ -32,8 +32,9 @@ impl ServerHandle {
         self.request(Control::Status).await
     }
 
-    pub async fn set_tick_rate(&self, rate: u32) -> ServerResult {
-        self.request(|reply| Control::SetTickRate { rate, reply }).await
+    pub async fn command(&self, line: impl Into<String>) -> ServerResult<Vec<String>> {
+        let line = line.into();
+        self.request(|reply| Control::Command { line, reply }).await
     }
 
     pub async fn shutdown(&self) -> ServerResult {

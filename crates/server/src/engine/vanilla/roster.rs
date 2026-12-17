@@ -10,7 +10,7 @@ use crate::config::ServerConfig;
 use crate::engine::world_info::narrow;
 use crate::engine::{
     Audience, ClientError, Context, GameEvent, Handled, Incoming, Module, StageKind, Subscription,
-    Verdict,
+    Topic, Topics, Verdict,
 };
 use crate::model::{ClientId, Item, Player};
 
@@ -100,6 +100,10 @@ impl RosterModule {
 impl Module for RosterModule {
     fn name(&self) -> &'static str {
         "roster"
+    }
+
+    fn topics(&self) -> Topics {
+        Topics::from([Topic::PlayerEntering, Topic::PlayerEntered, Topic::PlayerLeft])
     }
 
     fn priority(&self) -> i32 {

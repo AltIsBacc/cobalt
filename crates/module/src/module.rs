@@ -2,8 +2,10 @@ use crate::client::ClientId;
 use crate::context::Context;
 use crate::error::ClientError;
 use crate::event::GameEvent;
+use crate::hook::{ChatEvent, CommandEvent, LoginEvent};
 use crate::info::ModuleInfo;
 use crate::routing::{Handled, Incoming, Subscription, Verdict};
+use crate::topic::Topics;
 
 pub trait Module: Send {
     fn name(&self) -> &str;
@@ -20,6 +22,10 @@ pub trait Module: Send {
         Vec::new()
     }
 
+    fn topics(&self) -> Topics {
+        Topics::ALL
+    }
+
     fn packet(
         &mut self,
         _cx: &mut Context<'_>,
@@ -30,6 +36,22 @@ pub trait Module: Send {
     }
 
     fn event(&mut self, _cx: &mut Context<'_>, _event: &GameEvent) -> Result<(), ClientError> {
+        Ok(())
+    }
+
+    fn login(&mut self, _cx: &mut Context<'_>, _event: &mut LoginEvent) -> Result<(), ClientError> {
+        Ok(())
+    }
+
+    fn chat(&mut self, _cx: &mut Context<'_>, _event: &mut ChatEvent) -> Result<(), ClientError> {
+        Ok(())
+    }
+
+    fn command(
+        &mut self,
+        _cx: &mut Context<'_>,
+        _event: &mut CommandEvent,
+    ) -> Result<(), ClientError> {
         Ok(())
     }
 

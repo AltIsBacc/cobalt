@@ -1,4 +1,6 @@
 mod backend;
+mod cobalt;
+mod console;
 mod event;
 mod modules;
 mod outbox;
@@ -13,8 +15,8 @@ use std::time::Duration;
 
 use cobalt_format::World;
 pub use cobalt_module::{
-    Audience, ClientError, Context, GameEvent, Group, Handled, Incoming, Module, ModuleInfo,
-    StageKind, Subscription, Verdict,
+    Audience, ChatEvent, ClientError, CommandEvent, Context, GameEvent, Group, Handled, Incoming,
+    LoginEvent, Module, ModuleInfo, Sender, StageKind, Subscription, Topic, Topics, Verdict,
 };
 use cobalt_protocol::registry::SetUserSlot;
 use cobalt_protocol::{Frames, ProtocolError, ProtocolResult};
@@ -24,8 +26,7 @@ use self::modules::Modules;
 pub(crate) use self::outbox::Outbox;
 use self::session::Session;
 use self::state::State;
-use crate::config::{self, ServerConfig};
-use crate::error::ServerResult;
+use crate::config::ServerConfig;
 use crate::model::{ClientId, Event, Status};
 
 const SHUTTING_DOWN: &str = "the server is shutting down";
@@ -59,7 +60,10 @@ impl Engine {
         config: &ServerConfig,
         modules: Vec<Box<dyn Module>>,
     ) -> Self {
-        let mut builtin: Vec<Box<dyn Module>> = vec![Box::new(vanilla::module(&world, config))];
+        let mut builtin: Vec<Box<dyn Module>> = vec![
+            Box::new(vanilla::module(&world, config)),
+            Box::new(console::ConsoleModule::new(config)),
+        ];
         builtin.extend(modules);
         Self { state: State::new(world, config), modules: Modules::new(builtin), open: true }
     }
@@ -98,11 +102,15 @@ impl Engine {
         self.state.tick_rate
     }
 
-    pub(crate) fn set_tick_rate(&mut self, rate: u32) -> ServerResult {
-        config::validate_tick_rate(rate)?;
-        self.state.tick_rate = rate;
-        debug!(rate, "tick rate set");
-        Ok(())
+    pub(crate) fn command(&mut self, line: &str, out: &mut Outbox) -> Vec<String> {
+        let line = line.trim();
+        if line.is_empty() {
+            return Vec::new();
+        }
+        let mut event = CommandEvent::new(Sender::Console, line);
+        self.modules.command(&mut self.state, out, &mut event);
+        self.modules.settle(&mut self.state, out);
+        event.take_output()
     }
 
     pub(crate) fn status(&self, uptime: Duration) -> Status {

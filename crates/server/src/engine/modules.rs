@@ -1,12 +1,13 @@
 use cobalt_module::{
-    ClientError, ClientId, Context, GameEvent, Group, Incoming, Module, ModuleInfo, StageKind,
-    Verdict,
+    ClientError, ClientId, CommandEvent, Context, GameEvent, Group, Hook, Incoming, Module,
+    ModuleInfo, StageKind, Verdict,
 };
 use cobalt_protocol::registry::FinishedConnectingToServer;
 use cobalt_protocol::{C2s, Frame};
 use tracing::{debug, warn};
 
 use super::backend::Backend;
+use super::event::Posted;
 use super::outbox::Outbox;
 use super::state::State;
 
@@ -59,17 +60,63 @@ impl Modules {
         self.root.sync(&mut Context::new(&mut Backend::new(state, out)));
     }
 
+    pub(super) fn command(
+        &mut self,
+        state: &mut State,
+        out: &mut Outbox,
+        event: &mut CommandEvent,
+    ) {
+        let _ = self.root.command(&mut Context::new(&mut Backend::new(state, out)), event);
+    }
+
+    fn deliver(&mut self, state: &mut State, out: &mut Outbox, event: &GameEvent) {
+        if self.root.subscribes(event.topic()) {
+            let _ = self.root.event(&mut Context::new(&mut Backend::new(state, out)), event);
+        }
+        if let GameEvent::PlayerEntering { id } = *event {
+            finish_entry(state, out, id);
+        }
+    }
+
+    fn run(&mut self, state: &mut State, out: &mut Outbox, hook: Hook) {
+        if !self.root.subscribes(hook.topic()) {
+            return;
+        }
+        let mut host = Backend::new(state, out);
+        let cx = &mut Context::new(&mut host);
+        match hook {
+            Hook::Login(mut event) => {
+                let _ = self.root.login(cx, &mut event);
+                if let Some(reason) = event.denial() {
+                    let id = event.id();
+                    if let Err(error) = cx.disconnect(id, reason) {
+                        debug!(%id, %error, "could not be refused");
+                    }
+                }
+            }
+            Hook::Chat(mut event) => {
+                let _ = self.root.chat(cx, &mut event);
+            }
+            Hook::Command(mut event) => {
+                let _ = self.root.command(cx, &mut event);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn settle(&mut self, state: &mut State, out: &mut Outbox) {
         for _ in 0..MAX_EVENT_ROUNDS {
             if state.bus.is_empty() {
                 return;
             }
-            for event in state.bus.take() {
-                let _ = self.root.event(&mut Context::new(&mut Backend::new(state, out)), &event);
-                if let GameEvent::PlayerEntering { id } = event {
-                    finish_entry(state, out, id);
+            let mut batch = state.bus.begin();
+            for posted in batch.drain(..) {
+                match posted {
+                    Posted::Event(event) => self.deliver(state, out, &event),
+                    Posted::Hook(hook) => self.run(state, out, hook),
                 }
             }
+            state.bus.recycle(batch);
         }
         warn!("game events kept producing events; dropping the remainder");
         state.bus.clear();

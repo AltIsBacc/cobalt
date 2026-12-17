@@ -5,6 +5,7 @@ use crate::audience::Audience;
 use crate::client::ClientId;
 use crate::error::ClientError;
 use crate::event::{Event, GameEvent};
+use crate::hook::Hook;
 use crate::host::Host;
 use crate::player::Player;
 use crate::routing::StageKind;
@@ -26,6 +27,10 @@ impl<'a> Context<'a> {
     #[must_use]
     pub fn tick_rate(&self) -> u32 {
         self.host.tick_rate()
+    }
+
+    pub fn set_tick_rate(&mut self, rate: u32) -> Result<(), String> {
+        self.host.set_tick_rate(rate)
     }
 
     #[must_use]
@@ -110,6 +115,10 @@ impl<'a> Context<'a> {
 
     pub fn publish(&mut self, event: Event) {
         self.host.publish(event);
+    }
+
+    pub fn fire(&mut self, hook: impl Into<Hook>) {
+        self.host.fire(hook.into());
     }
 
     pub fn disconnect(&mut self, id: ClientId, reason: &str) -> Result<(), ClientError> {

@@ -1,6 +1,6 @@
 use cobalt_format::World;
 
-use crate::engine::Module;
+use crate::engine::{Module, Topics};
 
 pub(super) struct NpcModule;
 
@@ -13,5 +13,9 @@ impl NpcModule {
 impl Module for NpcModule {
     fn name(&self) -> &'static str {
         "npcs"
+    }
+
+    fn topics(&self) -> Topics {
+        Topics::NONE
     }
 }

@@ -2,7 +2,7 @@ use cobalt_format::World;
 use cobalt_format::world::header::flags::WorldFlag;
 use cobalt_protocol::registry::Time;
 
-use crate::engine::{Audience, ClientError, Context, GameEvent, Module};
+use crate::engine::{Audience, ClientError, Context, GameEvent, Module, Topic, Topics};
 
 const DAY_LENGTH: f64 = 54_000.0;
 const NIGHT_LENGTH: f64 = 32_400.0;
@@ -51,6 +51,10 @@ impl ClockModule {
 impl Module for ClockModule {
     fn name(&self) -> &'static str {
         "clock"
+    }
+
+    fn topics(&self) -> Topics {
+        Topics::from([Topic::PlayerEntering])
     }
 
     fn event(&mut self, cx: &mut Context<'_>, event: &GameEvent) -> Result<(), ClientError> {

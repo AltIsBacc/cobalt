@@ -25,7 +25,7 @@ pub(super) fn module(world: &World, config: &ServerConfig) -> Group {
         .version(env!("CARGO_PKG_VERSION"))
         .authors(env!("CARGO_PKG_AUTHORS").split(':').filter(|author| !author.is_empty()))
         .description(DESCRIPTION);
-    Group::new(info, submodules(world, config))
+    Group::new(info, submodules(world, config)).with_priority(LATE)
 }
 
 fn submodules(world: &World, config: &ServerConfig) -> Vec<Box<dyn Module>> {

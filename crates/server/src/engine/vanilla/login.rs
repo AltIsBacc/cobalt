@@ -4,7 +4,8 @@ use tracing::debug;
 
 use super::{LATE, roster};
 use crate::engine::{
-    ClientError, Context, Handled, Incoming, Module, StageKind, Subscription, Verdict, world_info,
+    ClientError, Context, Handled, Incoming, LoginEvent, Module, StageKind, Subscription, Topic,
+    Topics, Verdict, world_info,
 };
 use crate::model::{ClientId, Event};
 
@@ -15,6 +16,10 @@ pub(super) struct LoginModule;
 impl Module for LoginModule {
     fn name(&self) -> &'static str {
         "login"
+    }
+
+    fn topics(&self) -> Topics {
+        Topics::from([Topic::Login])
     }
 
     fn priority(&self) -> i32 {
@@ -38,6 +43,18 @@ impl Module for LoginModule {
         }
         Ok(Verdict::Stop)
     }
+
+    fn login(&mut self, cx: &mut Context<'_>, event: &mut LoginEvent) -> Result<(), ClientError> {
+        let id = event.id();
+        if cx.stage(id) != Some(StageKind::Authenticating) {
+            return Ok(());
+        }
+
+        debug!(%id, name = event.name(), "logged in");
+        cx.advance(id);
+        cx.publish(Event::ClientLoggedIn { id });
+        cx.send_with_world(id, |world| world_info::build(world).into())
+    }
 }
 
 fn authenticate(
@@ -57,8 +74,7 @@ fn authenticate(
         return cx.disconnect(id, INVALID_NAME);
     }
 
-    debug!(%id, name = %player.name, "logged in");
-    cx.advance(id);
-    cx.publish(Event::ClientLoggedIn { id });
-    cx.send_with_world(id, |world| world_info::build(world).into())
+    let name = player.name.clone();
+    cx.fire(LoginEvent::new(id, name));
+    Ok(())
 }
