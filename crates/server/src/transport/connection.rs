@@ -89,7 +89,7 @@ pub(crate) async fn serve(socket: TcpStream, peer: SocketAddr, mut hub: Hub) {
         return;
     }
 
-    let (queue, inbox) = Queue::new(hub.outbound_limit_bytes, hub.outbound_capacity);
+    let (queue, inbox) = Queue::new(hub.outbound_limit_bytes);
     let (reply, admission) = oneshot::channel();
     if hub.traffic.send(Traffic::Join { queue, reply }).await.is_err() {
         return;
@@ -196,9 +196,7 @@ async fn write_loop(mut writer: OwnedWriteHalf, inbox: Inbox, peer: SocketAddr) 
     let mut batch = Vec::with_capacity(DIRECT_WRITE_BYTES);
 
     while inbox.recv(&mut chunks).await {
-        let bytes: usize = chunks.iter().map(Chunk::len).sum();
         let written = write_chunks(&mut writer, &chunks, &mut batch).await;
-        inbox.finish(bytes);
         chunks.clear();
 
         if let Err(error) = written {

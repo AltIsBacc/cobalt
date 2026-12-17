@@ -9,7 +9,6 @@ use crate::error::{ServerError, ServerResult};
 pub struct ServerConfig {
     pub tick_rate: u32,
     pub max_players: u8,
-    pub outbound_capacity: usize,
     pub outbound_limit_bytes: usize,
     pub event_capacity: usize,
     pub listen: Option<SocketAddr>,
@@ -25,9 +24,6 @@ impl ServerConfig {
 
         if self.max_players == 0 {
             return Err(ServerError::InvalidConfig("max_players must be at least 1"));
-        }
-        if self.outbound_capacity == 0 {
-            return Err(ServerError::InvalidConfig("outbound_capacity must be at least 1"));
         }
         if self.outbound_limit_bytes == 0 {
             return Err(ServerError::InvalidConfig("outbound_limit_bytes must be at least 1"));
@@ -51,7 +47,6 @@ impl Default for ServerConfig {
         Self {
             tick_rate: 60,
             max_players: 8,
-            outbound_capacity: 256,
             outbound_limit_bytes: 2 * 1024 * 1024,
             event_capacity: 256,
             listen: None,

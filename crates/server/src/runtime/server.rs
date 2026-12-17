@@ -67,7 +67,6 @@ impl Server {
                 traffic: traffic_tx,
                 shutdown: shutdown_signal,
                 handshake_timeout: config.handshake_timeout,
-                outbound_capacity: config.outbound_capacity,
                 outbound_limit_bytes: config.outbound_limit_bytes,
             },
             started: Instant::now(),
@@ -392,7 +391,7 @@ mod tests {
         for config in [
             ServerConfig { tick_rate: 0, ..ServerConfig::default() },
             ServerConfig { max_players: 0, ..ServerConfig::default() },
-            ServerConfig { outbound_capacity: 0, ..ServerConfig::default() },
+            ServerConfig { outbound_limit_bytes: 0, ..ServerConfig::default() },
             ServerConfig { event_capacity: 0, ..ServerConfig::default() },
             ServerConfig { handshake_timeout: Duration::ZERO, ..ServerConfig::default() },
         ] {

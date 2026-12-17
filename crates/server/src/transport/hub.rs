@@ -13,7 +13,6 @@ pub(crate) struct Queue {
 
 pub(crate) struct Inbox {
     mailbox: Arc<Mailbox>,
-    capacity: usize,
 }
 
 pub(crate) enum PushResult {
@@ -57,16 +56,13 @@ struct State {
 }
 
 impl Queue {
-    pub(crate) fn new(limit_bytes: usize, capacity: usize) -> (Self, Inbox) {
+    pub(crate) fn new(limit_bytes: usize) -> (Self, Inbox) {
         let mailbox = Arc::new(Mailbox {
             state: Mutex::new(State::default()),
             ready: Notify::new(),
             limit_bytes,
         });
-        (
-            Self { mailbox: Arc::clone(&mailbox) },
-            Inbox { mailbox, capacity: capacity.max(1) },
-        )
+        (Self { mailbox: Arc::clone(&mailbox) }, Inbox { mailbox })
     }
 
     pub(crate) fn push(&self, chunks: Vec<Chunk>) -> PushResult {
@@ -122,8 +118,12 @@ impl Inbox {
                 let mut state =
                     self.mailbox.state.lock().unwrap_or_else(PoisonError::into_inner);
                 if !state.chunks.is_empty() {
-                    let count = state.chunks.len().min(self.capacity);
-                    chunks.extend(state.chunks.drain(..count));
+                    let mut taken = 0usize;
+                    for chunk in state.chunks.drain(..) {
+                        taken = taken.saturating_add(chunk.len());
+                        chunks.push(chunk);
+                    }
+                    state.bytes = state.bytes.saturating_sub(taken);
                     return true;
                 }
                 if state.closed {
@@ -133,11 +133,6 @@ impl Inbox {
 
             notified.await;
         }
-    }
-
-    pub(crate) fn finish(&self, bytes: usize) {
-        let mut state = self.mailbox.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.bytes = state.bytes.saturating_sub(bytes);
     }
 }
 
@@ -152,7 +147,6 @@ pub(crate) struct Hub {
     pub(crate) traffic: mpsc::Sender<Traffic>,
     pub(crate) shutdown: watch::Receiver<bool>,
     pub(crate) handshake_timeout: Duration,
-    pub(crate) outbound_capacity: usize,
     pub(crate) outbound_limit_bytes: usize,
 }
 
