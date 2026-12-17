@@ -349,11 +349,12 @@ mod tests {
         let running = Server::spawn(world(), config(1)).unwrap();
         let handle = running.handle().clone();
 
-        assert!(matches!(handle.command("tick 0").await, Err(ServerError::InvalidConfig(_))));
-        assert!(matches!(
-            handle.command(format!("tick {}", ServerConfig::MAX_TICK_RATE + 1)).await,
-            Err(ServerError::InvalidConfig(_))
-        ));
+        let invalid = ["invalid configuration: tick_rate must be between 1 and 1000"];
+        assert_eq!(handle.command("tick 0").await.unwrap(), invalid);
+        assert_eq!(
+            handle.command(format!("tick {}", ServerConfig::MAX_TICK_RATE + 1)).await.unwrap(),
+            invalid
+        );
         assert_eq!(handle.status().await.unwrap().tick_rate, 60);
 
         handle.command("tick 10").await.unwrap();
