@@ -195,6 +195,8 @@ struct Stream {
     tick: u64,
     spent: usize,
     motion: Option<Velocity>,
+    position: (i32, i32),
+    travel: (i32, i32),
 }
 
 impl Stream {
@@ -206,6 +208,8 @@ impl Stream {
             tick: 0,
             spent: 0,
             motion: None,
+            position: (0, 0),
+            travel: (0, 0),
         }
     }
 
@@ -241,6 +245,36 @@ impl Stream {
                 self.pending.push_back(section);
             }
         }
+        self.sort_pending();
+    }
+
+    fn sort_pending(&mut self) {
+        let (x, y) = self.position;
+        let (travel_x, travel_y) = self.travel;
+        self.pending.make_contiguous().sort_by_key(|section| {
+            let center_x = (section.column * SECTION_WIDTH + SECTION_WIDTH / 2) as i64;
+            let center_y = (section.row * SECTION_HEIGHT + SECTION_HEIGHT / 2) as i64;
+            let dx = center_x - i64::from(x);
+            let dy = center_y - i64::from(y);
+            let distance = dx * dx + dy * dy;
+            let ahead = -(dx * i64::from(travel_x) + dy * i64::from(travel_y));
+            (distance, ahead)
+        });
+    }
+
+    fn is_urgent(&self, section: Section, size: Size) -> bool {
+        let Some(current) = Section::containing(size, self.position.0, self.position.1) else {
+            return false;
+        };
+        if section == current {
+            return true;
+        }
+        let (dx, dy) = self.travel;
+        [(dx, 0), (0, dy), (dx, dy)].into_iter().any(|(dc, dr)| {
+            (dc != 0 || dr != 0)
+                && section.column as i64 == current.column as i64 + i64::from(dc)
+                && section.row as i64 == current.row as i64 + i64::from(dr)
+        })
     }
 
     fn reset_budget(&mut self, tick: u64) {
@@ -279,17 +313,21 @@ impl TerrainModule {
     ) -> Result<(), ClientError> {
         let velocity = Velocity::from_controls(controls, cx.tick());
         let (vx, vy) = velocity.map_or((0.0, 0.0), |velocity| (velocity.vx, velocity.vy));
+        let (x, y) = (tile(controls.x), tile(controls.y));
+        let size = cx.world().header.size;
+        let stream = &mut self.streams[id.index()];
+        let (previous_x, previous_y) = stream.position;
         if let Some(velocity) = velocity {
-            self.streams[id.index()].motion = Some(velocity);
+            stream.motion = Some(velocity);
         }
-        let window = window_around(
-            cx.world().header.size,
-            tile(controls.x),
-            tile(controls.y),
-            vx,
-            vy,
-        );
-        self.streams[id.index()].enqueue(&window);
+        stream.position = (x, y);
+        stream.travel = if vx != 0.0 || vy != 0.0 {
+            (float_sign(vx), float_sign(vy))
+        } else {
+            ((x - previous_x).signum(), (y - previous_y).signum())
+        };
+        let window = window_around(size, x, y, vx, vy);
+        stream.enqueue(&window);
         self.flush(cx, id)?;
         self.complete(cx, id)
     }
@@ -305,7 +343,10 @@ impl TerrainModule {
             flags: 0,
         };
         cx.send(id, status.into())?;
-        self.streams[id.index()].restart(&window, cx.tick());
+        let stream = &mut self.streams[id.index()];
+        stream.position = (spawn.x, spawn.y);
+        stream.travel = (0, 0);
+        stream.restart(&window, cx.tick());
         self.flush(cx, id)?;
         self.complete(cx, id)
     }
@@ -325,7 +366,8 @@ impl TerrainModule {
                 continue;
             };
             let bytes = packet.len();
-            if stream.spent > 0 && stream.spent.saturating_add(bytes) > STREAM_BUDGET_BYTES {
+            let urgent = stream.is_urgent(section, cx.world().header.size);
+            if !urgent && stream.spent > 0 && stream.spent.saturating_add(bytes) > STREAM_BUDGET_BYTES {
                 break;
             }
 
@@ -409,8 +451,12 @@ impl Module for TerrainModule {
                 self.streams[index].predicted(cx.tick(), cx.tick_rate())
             {
                 let size = cx.world().header.size;
-                let window = window_around(size, tile(x), tile(y), vx, vy);
-                self.streams[index].enqueue(&window);
+                let (px, py) = (tile(x), tile(y));
+                let stream = &mut self.streams[index];
+                stream.position = (px, py);
+                stream.travel = (float_sign(vx), float_sign(vy));
+                let window = window_around(size, px, py, vx, vy);
+                stream.enqueue(&window);
             }
 
             let result = self.flush(cx, id).and_then(|()| self.complete(cx, id));
@@ -450,6 +496,16 @@ fn window_around(size: Size, x: i32, y: i32, vx: f32, vy: f32) -> Window {
 
 fn tile(pixels: f32) -> i32 {
     (pixels / TILE_PIXELS) as i32
+}
+
+fn float_sign(value: f32) -> i32 {
+    if value > 0.0 {
+        1
+    } else if value < 0.0 {
+        -1
+    } else {
+        0
+    }
 }
 
 fn window(center: usize, radius: usize, count: usize) -> Range<usize> {
