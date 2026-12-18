@@ -7,7 +7,7 @@ use tokio::runtime;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::{self, Instant, Interval, MissedTickBehavior};
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::handle::{Control, ServerHandle};
 use super::watchdog::{Heartbeat, Work};
@@ -187,7 +187,7 @@ impl Server {
                     let flow = match self.engine.receive(id, &frames, &mut self.outbox) {
                         Ok(flow) => flow,
                         Err(error) => {
-                            debug!(%id, %error, "dropped");
+                            warn!(%id, %error, "dropped");
                             Flow::Close
                         }
                     };
@@ -213,7 +213,7 @@ impl Server {
             }
             Ok(refused) => refused,
             Err(error) => {
-                debug!(%error, "join failed");
+                warn!(%error, "join failed");
                 Admission::Refused(INTERNAL_ERROR)
             }
         }
@@ -229,11 +229,11 @@ impl Server {
                 match queue.push(bytes) {
                     PushResult::Accepted => {}
                     PushResult::Closed => {
-                        debug!(%to, "dropped: outbound queue is closed");
+                        warn!(%to, "dropped: outbound queue is closed");
                         *slot = None;
                     }
                     PushResult::Full => {
-                        debug!(%to, "dropped: outbound byte limit exceeded");
+                        warn!(%to, "dropped: outbound byte limit exceeded");
                         *slot = None;
                     }
                 }

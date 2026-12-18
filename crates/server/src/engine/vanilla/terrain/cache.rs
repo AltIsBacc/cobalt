@@ -1,8 +1,9 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use cobalt_format::World;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
-use tracing::warn;
+use tracing::{info, warn};
 
 use super::{Atlas, Section, encode};
 use crate::engine::ClientError;
@@ -13,10 +14,35 @@ pub(super) struct Cache {
 
 impl Cache {
     pub(super) fn warmed(world: &World) -> Self {
+        let started = Instant::now();
         let mut cache = Self { packets: Atlas::new(world.header.size, None) };
         let sections: Vec<Section> = cache.packets.sections().collect();
         if let Err(error) = cache.ensure(world, &sections) {
             warn!(%error, "could not pre-encode every tile section");
+        }
+        let warmup_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let mut sizes: Vec<usize> = cache
+            .packets
+            .cells
+            .iter()
+            .filter_map(|packet| packet.as_ref().map(|packet| packet.len()))
+            .collect();
+        if !sizes.is_empty() {
+            sizes.sort_unstable();
+            let count = sizes.len();
+            let total: usize = sizes.iter().sum();
+            let average = total / count;
+            let p99 = sizes[(count * 99 / 100).min(count - 1)];
+            let max = sizes[count - 1];
+            info!(
+                sections = count,
+                total_bytes = total,
+                average_bytes = average,
+                p99_bytes = p99,
+                max_bytes = max,
+                warmup_ms,
+                "pre-encoded tile sections"
+            );
         }
         cache
     }

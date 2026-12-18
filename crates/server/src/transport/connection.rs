@@ -11,7 +11,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::hub::{Chunk, Hub, Inbox, Queue, Traffic, stopped};
 use crate::engine::Admission;
@@ -112,7 +112,7 @@ pub(crate) async fn serve(socket: TcpStream, peer: SocketAddr, mut hub: Hub) {
         debug!(%peer, "left while the server was stopping");
     }
     if !write_task.is_finished() && time::timeout(FLUSH_TIMEOUT, &mut write_task).await.is_err() {
-        debug!(%peer, "flush timed out");
+        warn!(%peer, "flush timed out");
         write_task.abort();
     }
     debug!(%peer, %id, "left slot");
@@ -183,11 +183,11 @@ async fn refuse(writer: &mut OwnedWriteHalf, reason: &str, peer: SocketAddr) {
     let packet = S2c::from(Disconnect { reason: NetworkText::Literal(reason) });
     let mut bytes = Vec::new();
     if let Err(error) = packet.write(&mut bytes) {
-        debug!(%peer, %error, "refusal could not be encoded");
+        warn!(%peer, %error, "refusal could not be encoded");
         return;
     }
     if let Err(error) = writer.write_all(&bytes).await {
-        debug!(%peer, %error, "refusal could not be sent");
+        warn!(%peer, %error, "refusal could not be sent");
     }
 }
 
@@ -200,13 +200,13 @@ async fn write_loop(mut writer: OwnedWriteHalf, inbox: Inbox, peer: SocketAddr) 
         chunks.clear();
 
         if let Err(error) = written {
-            debug!(%peer, %error, "write failed");
+            warn!(%peer, %error, "write failed");
             return;
         }
     }
 
     if let Err(error) = writer.shutdown().await {
-        debug!(%peer, %error, "shutdown failed");
+        warn!(%peer, %error, "shutdown failed");
     }
 }
 

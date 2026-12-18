@@ -12,7 +12,7 @@ use cobalt_protocol::registry::{
     CompleteConnectionAndSpawn, PlayerControls, RequestEssentialTiles, SectionTileFrame, Status,
 };
 use cobalt_protocol::{C2s, NetworkText, Packet};
-use tracing::debug;
+use tracing::warn;
 
 use self::cache::Cache;
 use super::world_info::narrow;
@@ -461,7 +461,7 @@ impl Module for TerrainModule {
 
             let result = self.flush(cx, id).and_then(|()| self.complete(cx, id));
             if let Err(error) = result {
-                debug!(%id, %error, "terrain stream failed");
+                warn!(%id, %error, "terrain stream failed");
                 self.streams[index].abandon();
             }
         }

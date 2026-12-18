@@ -90,7 +90,7 @@ impl Modules {
                 if let Some(reason) = event.denial() {
                     let id = event.id();
                     if let Err(error) = cx.disconnect(id, reason) {
-                        debug!(%id, %error, "could not be refused");
+                        warn!(%id, %error, "could not be refused");
                     }
                 }
             }
@@ -130,7 +130,7 @@ fn finish_entry(state: &mut State, out: &mut Outbox, id: ClientId) {
     match out.send(id, FinishedConnectingToServer {}.into()) {
         Ok(()) => state.bus.emit(GameEvent::PlayerEntered { id }),
         Err(error) => {
-            debug!(%id, %error, "could not be admitted");
+            warn!(%id, %error, "could not be admitted");
             state.close(id);
         }
     }
