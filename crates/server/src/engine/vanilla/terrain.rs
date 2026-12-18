@@ -30,6 +30,10 @@ const RADIUS_X: usize = 2;
 const RADIUS_Y: usize = 1;
 const STATUS_TEXT: &str = "LegacyInterface.44";
 const STREAM_BUDGET_BYTES: usize = 64 * 1024;
+const VELOCITY_FLAG: u8 = 4;
+const MAX_VELOCITY: f32 = 50.0;
+const CLIENT_TICK_RATE: u64 = 60;
+const PREDICTION_HORIZON_TICKS: u64 = 10 * CLIENT_TICK_RATE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Section {
@@ -155,12 +159,42 @@ impl Window {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Velocity {
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    tick: u64,
+}
+
+impl Velocity {
+    fn from_controls(controls: &PlayerControls<'_>, tick: u64) -> Option<Self> {
+        if !controls.x.is_finite() || !controls.y.is_finite() {
+            return None;
+        }
+        let (mut vx, mut vy) = (0.0, 0.0);
+        if controls.pulley & VELOCITY_FLAG != 0 {
+            if let Some(bytes) = controls.rest.0.get(..8) {
+                vx = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                vy = f32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+            }
+        }
+        if !vx.is_finite() || !vy.is_finite() || vx.abs() > MAX_VELOCITY || vy.abs() > MAX_VELOCITY {
+            vx = 0.0;
+            vy = 0.0;
+        }
+        Some(Self { x: controls.x, y: controls.y, vx, vy, tick })
+    }
+}
+
 struct Stream {
     sent: Streamed,
     pending: VecDeque<Section>,
     joining: bool,
     tick: u64,
     spent: usize,
+    motion: Option<Velocity>,
 }
 
 impl Stream {
@@ -171,7 +205,24 @@ impl Stream {
             joining: false,
             tick: 0,
             spent: 0,
+            motion: None,
         }
+    }
+
+    fn predicted(&self, tick: u64, tick_rate: u32) -> Option<(f32, f32, f32, f32)> {
+        let sample = self.motion?;
+        if sample.vx == 0.0 && sample.vy == 0.0 {
+            return None;
+        }
+        let elapsed = tick
+            .saturating_sub(sample.tick)
+            .saturating_mul(CLIENT_TICK_RATE)
+            .saturating_div(u64::from(tick_rate.max(1)))
+            .min(PREDICTION_HORIZON_TICKS);
+        let elapsed = elapsed as f32;
+        let x = sample.x + sample.vx * elapsed;
+        let y = sample.y + sample.vy * elapsed;
+        (x.is_finite() && y.is_finite()).then_some((x, y, sample.vx, sample.vy))
     }
 
     fn restart(&mut self, window: &Window, tick: u64) {
@@ -226,7 +277,18 @@ impl TerrainModule {
         id: ClientId,
         controls: &PlayerControls<'_>,
     ) -> Result<(), ClientError> {
-        let window = Window::around(cx.world().header.size, tile(controls.x), tile(controls.y));
+        let velocity = Velocity::from_controls(controls, cx.tick());
+        let (vx, vy) = velocity.map_or((0.0, 0.0), |velocity| (velocity.vx, velocity.vy));
+        if let Some(velocity) = velocity {
+            self.streams[id.index()].motion = Some(velocity);
+        }
+        let window = window_around(
+            cx.world().header.size,
+            tile(controls.x),
+            tile(controls.y),
+            vx,
+            vy,
+        );
         self.streams[id.index()].enqueue(&window);
         self.flush(cx, id)?;
         self.complete(cx, id)
@@ -326,15 +388,29 @@ impl Module for TerrainModule {
 
     fn update(&mut self, cx: &mut Context<'_>) {
         for index in 0..self.streams.len() {
-            let active = !self.streams[index].pending.is_empty() || self.streams[index].joining;
+            let id = ClientId::new(index as u8);
+            let stage = cx.stage(id);
+            if stage.is_none() {
+                self.streams[index].abandon();
+                continue;
+            }
+
+            let moving = stage == Some(StageKind::Playing)
+                && self.streams[index]
+                    .motion
+                    .is_some_and(|motion| motion.vx != 0.0 || motion.vy != 0.0);
+            let active =
+                !self.streams[index].pending.is_empty() || self.streams[index].joining || moving;
             if !active {
                 continue;
             }
 
-            let id = ClientId::new(index as u8);
-            if cx.stage(id).is_none() {
-                self.streams[index].abandon();
-                continue;
+            if let Some((x, y, vx, vy)) =
+                self.streams[index].predicted(cx.tick(), cx.tick_rate())
+            {
+                let size = cx.world().header.size;
+                let window = window_around(size, tile(x), tile(y), vx, vy);
+                self.streams[index].enqueue(&window);
             }
 
             let result = self.flush(cx, id).and_then(|()| self.complete(cx, id));
@@ -355,6 +431,21 @@ fn frame(sections: &[Section]) -> Option<SectionTileFrame> {
         end_x: narrow(columns.max()?),
         end_y: narrow(rows.max()?),
     })
+}
+
+fn window_around(size: Size, x: i32, y: i32, vx: f32, vy: f32) -> Window {
+    let mut window = Window::around(size, x, y);
+    if vy > 0.0 {
+        window.rows.end = (window.rows.end + 1).min(size.height.div_ceil(SECTION_HEIGHT));
+    } else if vy < 0.0 {
+        window.rows.start = window.rows.start.saturating_sub(1);
+    }
+    if vx > 0.0 {
+        window.columns.end = (window.columns.end + 1).min(size.width.div_ceil(SECTION_WIDTH));
+    } else if vx < 0.0 {
+        window.columns.start = window.columns.start.saturating_sub(1);
+    }
+    window
 }
 
 fn tile(pixels: f32) -> i32 {
