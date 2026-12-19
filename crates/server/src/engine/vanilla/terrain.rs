@@ -602,7 +602,7 @@ impl Module for TerrainModule {
         for index in 0..self.streams.len() {
             let id = ClientId::new(index as u8);
             let stage = cx.stage(id);
-            if stage.is_none() {
+            if !matches!(stage, Some(StageKind::Spawning | StageKind::Playing)) {
                 self.streams[index].abandon();
                 continue;
             }
