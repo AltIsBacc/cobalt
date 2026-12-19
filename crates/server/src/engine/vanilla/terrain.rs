@@ -572,6 +572,27 @@ impl Module for TerrainModule {
         if let GameEvent::TileChanged { x, y } = event {
             if let Some(section) = Section::containing(cx.world().header.size, *x, *y) {
                 self.sections.invalidate(section);
+                let tick = cx.tick();
+                for index in 0..self.streams.len() {
+                    let id = ClientId::new(index as u8);
+                    let joining = matches!(
+                        cx.stage(id),
+                        Some(StageKind::Loading | StageKind::Spawning)
+                    );
+                    if !joining {
+                        continue;
+                    }
+                    let stream = &mut self.streams[index];
+                    if !stream.sent.is_sent(section) {
+                        continue;
+                    }
+                    stream.sent[section] = false;
+                    if !stream.pending.contains(&section) {
+                        stream.pending.push_back(section);
+                        stream.enqueued[section] = tick;
+                    }
+                    stream.sort_pending();
+                }
             }
         }
         Ok(())
