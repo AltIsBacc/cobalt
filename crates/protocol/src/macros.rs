@@ -73,6 +73,10 @@ macro_rules! define_message {
         )*
 
         impl<'data> $name<'data> {
+            pub fn is_known(kind: u8) -> bool {
+                matches!(kind, $($id)|*)
+            }
+
             pub fn decode(
                 frame: $crate::Frame<'data>,
             ) -> $crate::error::ProtocolResult<Option<Self>> {

@@ -21,7 +21,6 @@ pub use cobalt_module::{
 };
 use cobalt_protocol::registry::SetUserSlot;
 use cobalt_protocol::{Frames, ProtocolError, ProtocolResult};
-use tracing::debug;
 
 use self::modules::Modules;
 pub(crate) use self::outbox::Outbox;
@@ -146,7 +145,6 @@ impl Engine {
     ) -> Result<Flow, ClientError> {
         for frame in Frames::new(bytes) {
             let frame = frame?;
-            debug!(%id, kind = %frame.kind, payload = ?frame.payload, "frame");
             self.modules.dispatch(&mut self.state, out, id, frame)?;
             self.modules.settle(&mut self.state, out);
             if self.state.is_closed(id) {

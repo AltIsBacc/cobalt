@@ -32,6 +32,7 @@ impl Modules {
         frame: Frame<'_>,
     ) -> Result<(), ClientError> {
         let Some(stage) = state.stage_kind(id) else { return Ok(()) };
+        let known = C2s::is_known(frame.kind);
         if self.root.handles(stage, frame.kind) {
             let incoming = Incoming { frame, packet: C2s::decode(frame)? };
             let mut host = Backend::new(state, out);
@@ -40,7 +41,9 @@ impl Modules {
                 return Ok(());
             }
         }
-        debug!(%id, kind = %frame.kind, "unhandled packet");
+        if !known {
+            debug!(%id, kind = %frame.kind, "unrecognized packet");
+        }
         Ok(())
     }
 
