@@ -436,10 +436,21 @@ impl TerrainModule {
         }
     }
 
-    fn spawn(&mut self, cx: &mut Context<'_>, id: ClientId) -> Result<(), ClientError> {
+    fn spawn(
+        &mut self,
+        cx: &mut Context<'_>,
+        id: ClientId,
+        request: &RequestEssentialTiles,
+    ) -> Result<(), ClientError> {
         let header = &cx.world().header;
+        let size = header.size;
         let spawn = header.locations.spawn;
-        let window = Window::around(header.size, spawn.x, spawn.y);
+        let requested = request.x >= 0
+            && request.y >= 0
+            && usize::try_from(request.x).is_ok_and(|x| x < size.width)
+            && usize::try_from(request.y).is_ok_and(|y| y < size.height);
+        let (x, y) = if requested { (request.x, request.y) } else { (spawn.x, spawn.y) };
+        let window = Window::around(size, x, y);
 
         let status = Status {
             status_max: narrow(window.len()),
@@ -448,7 +459,7 @@ impl TerrainModule {
         };
         cx.send(id, status.into())?;
         let stream = &mut self.streams[id.index()];
-        stream.position = (spawn.x, spawn.y);
+        stream.position = (x, y);
         stream.travel = (0, 0);
         stream.restart(&window, cx.tick());
         self.flush(cx, id)?;
@@ -579,7 +590,7 @@ impl Module for TerrainModule {
     fn packet(&mut self, cx: &mut Context<'_>, from: ClientId, incoming: &Incoming<'_>) -> Handled {
         let result = match &incoming.packet {
             Some(C2s::PlayerControls(controls)) => self.follow(cx, from, controls),
-            _ if incoming.frame.kind == RequestEssentialTiles::ID => self.spawn(cx, from),
+            Some(C2s::RequestEssentialTiles(request)) => self.spawn(cx, from, request),
             _ => return Ok(Verdict::Pass),
         };
         if let Err(error) = result {
