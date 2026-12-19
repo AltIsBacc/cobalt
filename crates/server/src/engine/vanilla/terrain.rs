@@ -31,6 +31,7 @@ const RADIUS_X: usize = 2;
 const RADIUS_Y: usize = 1;
 const STATUS_TEXT: &str = "LegacyInterface.44";
 const STREAM_BUDGET_BYTES_PER_SECOND: usize = 64 * 1024 * 60;
+const GLOBAL_BUDGET_BYTES_PER_SECOND: usize = 8 * STREAM_BUDGET_BYTES_PER_SECOND;
 const VELOCITY_FLAG: u8 = 4;
 const MAX_VELOCITY: f32 = 50.0;
 const CLIENT_TICK_RATE: u64 = 60;
@@ -336,6 +337,9 @@ impl Stream {
 pub(super) struct TerrainModule {
     streams: Box<[Stream]>,
     sections: Cache,
+    cursor: usize,
+    global_tick: u64,
+    global_spent: usize,
 }
 
 impl TerrainModule {
@@ -344,6 +348,9 @@ impl TerrainModule {
         Self {
             streams: (0..config.max_players).map(|_| Stream::new(size)).collect(),
             sections: Cache::warmed(world),
+            cursor: 0,
+            global_tick: 0,
+            global_spent: 0,
         }
     }
 
@@ -456,7 +463,13 @@ impl TerrainModule {
         }
 
         let size = cx.world().header.size;
-        let budget = stream_budget(cx.tick_rate());
+        let rate = cx.tick_rate();
+        let budget = stream_budget(rate);
+        let global_limit = global_budget(rate);
+        if self.global_tick != tick {
+            self.global_tick = tick;
+            self.global_spent = 0;
+        }
         let stream = &mut self.streams[id.index()];
         stream.reset_budget(tick);
         let mut sent = Vec::new();
@@ -478,7 +491,10 @@ impl TerrainModule {
             };
             let bytes: usize = packets.iter().map(|packet| packet.len()).sum();
             let urgent = stream.is_urgent(section, size);
-            if !urgent && stream.spent > 0 && stream.spent.saturating_add(bytes) > budget {
+            let over_stream = stream.spent > 0 && stream.spent.saturating_add(bytes) > budget;
+            let over_global =
+                self.global_spent > 0 && self.global_spent.saturating_add(bytes) > global_limit;
+            if !urgent && (over_stream || over_global) {
                 break;
             }
 
@@ -489,6 +505,7 @@ impl TerrainModule {
             }
             stream.sent.claim(section);
             stream.spent = stream.spent.saturating_add(bytes);
+            self.global_spent = self.global_spent.saturating_add(bytes);
             sent.push(section);
             if queued_at != UNSTAMPED {
                 let waited = tick.saturating_sub(queued_at);
@@ -606,7 +623,14 @@ impl Module for TerrainModule {
     }
 
     fn update(&mut self, cx: &mut Context<'_>) {
-        for index in 0..self.streams.len() {
+        let count = self.streams.len();
+        if count == 0 {
+            return;
+        }
+        let start = self.cursor % count;
+        self.cursor = (start + 1) % count;
+        for offset in 0..count {
+            let index = (start + offset) % count;
             let id = ClientId::new(index as u8);
             let stage = cx.stage(id);
             if !matches!(stage, Some(StageKind::Spawning | StageKind::Playing)) {
@@ -684,6 +708,11 @@ fn tile(pixels: f32) -> i32 {
 fn stream_budget(tick_rate: u32) -> usize {
     let rate = usize::try_from(tick_rate.max(1)).unwrap_or(usize::MAX);
     (STREAM_BUDGET_BYTES_PER_SECOND / rate).max(1)
+}
+
+fn global_budget(tick_rate: u32) -> usize {
+    let rate = usize::try_from(tick_rate.max(1)).unwrap_or(usize::MAX);
+    (GLOBAL_BUDGET_BYTES_PER_SECOND / rate).max(1)
 }
 
 fn allow(stamp: &mut Option<u64>, tick: u64, tick_rate: u32) -> bool {
