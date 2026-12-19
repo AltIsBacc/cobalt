@@ -39,6 +39,7 @@ const UNSTAMPED: u64 = u64::MAX;
 const LAG_WARN_TICKS: u64 = 12;
 const CONTROLS_GAP_TICKS: u64 = 6;
 const EDGE_TILES: i32 = 40;
+const TERRAIN_FAILURE: &str = "could not send tile data";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Section {
@@ -449,18 +450,23 @@ impl TerrainModule {
 
     fn flush(&mut self, cx: &mut Context<'_>, id: ClientId) -> Result<(), ClientError> {
         let pending: Vec<Section> = self.streams[id.index()].pending.iter().copied().collect();
-        self.sections.ensure(cx.world(), &pending)?;
+        if let Err(error) = self.sections.ensure(cx.world(), &pending) {
+            warn!(%id, %error, "could not encode tile sections");
+        }
 
         let tick = cx.tick();
         let size = cx.world().header.size;
         let stream = &mut self.streams[id.index()];
         stream.reset_budget(tick);
         let mut sent = Vec::new();
+        let mut failed = false;
 
         while let Some(&section) = stream.pending.front() {
             let Some(packets) = self.sections.packet(section) else {
                 stream.pending.pop_front();
                 stream.enqueued[section] = UNSTAMPED;
+                failed = true;
+                warn!(%id, column = section.column, row = section.row, "could not produce tile section");
                 continue;
             };
             let bytes: usize = packets.iter().map(|packet| packet.len()).sum();
@@ -513,6 +519,10 @@ impl TerrainModule {
         if let Some(frame) = frame(&sent) {
             cx.send(id, frame.into())?;
         }
+        if failed {
+            self.streams[id.index()].abandon();
+            cx.disconnect(id, TERRAIN_FAILURE)?;
+        }
         Ok(())
     }
 
@@ -543,10 +553,17 @@ impl Module for TerrainModule {
     }
 
     fn packet(&mut self, cx: &mut Context<'_>, from: ClientId, incoming: &Incoming<'_>) -> Handled {
-        match &incoming.packet {
-            Some(C2s::PlayerControls(controls)) => self.follow(cx, from, controls)?,
-            _ if incoming.frame.kind == RequestEssentialTiles::ID => self.spawn(cx, from)?,
-            _ => {}
+        let result = match &incoming.packet {
+            Some(C2s::PlayerControls(controls)) => self.follow(cx, from, controls),
+            _ if incoming.frame.kind == RequestEssentialTiles::ID => self.spawn(cx, from),
+            _ => return Ok(Verdict::Pass),
+        };
+        if let Err(error) = result {
+            warn!(%from, %error, "terrain stream failed");
+            self.streams[from.index()].abandon();
+            if let Err(error) = cx.disconnect(from, TERRAIN_FAILURE) {
+                warn!(%from, %error, "could not disconnect the client");
+            }
         }
         Ok(Verdict::Pass)
     }
@@ -595,6 +612,9 @@ impl Module for TerrainModule {
             if let Err(error) = result {
                 warn!(%id, %error, "terrain stream failed");
                 self.streams[index].abandon();
+                if let Err(error) = cx.disconnect(id, TERRAIN_FAILURE) {
+                    warn!(%id, %error, "could not disconnect the client");
+                }
             }
         }
     }
