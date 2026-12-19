@@ -577,8 +577,8 @@ impl Module for TerrainModule {
     fn event(&mut self, cx: &mut Context<'_>, event: &GameEvent) -> Result<(), ClientError> {
         if let GameEvent::TileChanged { x, y } = event {
             if let Some(section) = Section::containing(cx.world().header.size, *x, *y) {
-                self.sections.invalidate(section);
                 let tick = cx.tick();
+                self.sections.invalidate(section, tick);
                 for index in 0..self.streams.len() {
                     let id = ClientId::new(index as u8);
                     let joining = matches!(
@@ -643,6 +643,9 @@ impl Module for TerrainModule {
                     warn!(%id, %error, "could not disconnect the client");
                 }
             }
+        }
+        if let Err(error) = self.sections.rewarm(cx.world(), cx.tick(), cx.tick_rate()) {
+            warn!(%error, "could not re-encode edited tile sections");
         }
     }
 }

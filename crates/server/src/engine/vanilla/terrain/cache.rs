@@ -13,6 +13,7 @@ const ENCODES_PER_TICK: usize = 4;
 pub(super) struct Cache {
     packets: Atlas<Option<Arc<[Arc<[u8]>]>>>,
     failed: Atlas<bool>,
+    dirty: Atlas<Option<u64>>,
     tick: u64,
     encoded: usize,
 }
@@ -23,6 +24,7 @@ impl Cache {
         let mut cache = Self {
             packets: Atlas::new(world.header.size, None),
             failed: Atlas::new(world.header.size, false),
+            dirty: Atlas::new(world.header.size, None),
             tick: 0,
             encoded: 0,
         };
@@ -69,9 +71,49 @@ impl Cache {
         self.failed[section]
     }
 
-    pub(super) fn invalidate(&mut self, section: Section) {
+    pub(super) fn invalidate(&mut self, section: Section, tick: u64) {
         self.packets[section] = None;
         self.failed[section] = false;
+        self.dirty[section] = Some(tick);
+    }
+
+    pub(super) fn rewarm(
+        &mut self,
+        world: &World,
+        tick: u64,
+        tick_rate: u32,
+    ) -> Result<(), ClientError> {
+        if self.tick != tick {
+            self.tick = tick;
+            self.encoded = 0;
+        }
+        let remaining = ENCODES_PER_TICK.saturating_sub(self.encoded);
+        if remaining == 0 {
+            return Ok(());
+        }
+        let quiet = u64::from(tick_rate.max(1));
+        let mut due = Vec::new();
+        for section in self.dirty.sections() {
+            if due.len() >= remaining {
+                break;
+            }
+            if let Some(since) = self.dirty[section] {
+                if tick.saturating_sub(since) >= quiet
+                    && self.packets[section].is_none()
+                    && !self.failed[section]
+                {
+                    due.push(section);
+                }
+            }
+        }
+        if due.is_empty() {
+            return Ok(());
+        }
+        self.encoded += due.len();
+        for section in due.iter().copied() {
+            self.dirty[section] = None;
+        }
+        self.encode(world, &due, true)
     }
 
     pub(super) fn ensure(
