@@ -8,16 +8,26 @@ use tracing::{info, warn};
 use super::{Atlas, Section, encode};
 use crate::engine::ClientError;
 
+const ENCODES_PER_TICK: usize = 4;
+
 pub(super) struct Cache {
     packets: Atlas<Option<Arc<[Arc<[u8]>]>>>,
+    failed: Atlas<bool>,
+    tick: u64,
+    encoded: usize,
 }
 
 impl Cache {
     pub(super) fn warmed(world: &World) -> Self {
         let started = Instant::now();
-        let mut cache = Self { packets: Atlas::new(world.header.size, None) };
+        let mut cache = Self {
+            packets: Atlas::new(world.header.size, None),
+            failed: Atlas::new(world.header.size, false),
+            tick: 0,
+            encoded: 0,
+        };
         let sections: Vec<Section> = cache.packets.sections().collect();
-        if let Err(error) = cache.ensure(world, &sections) {
+        if let Err(error) = cache.encode(world, &sections) {
             warn!(%error, "could not pre-encode every tile section");
         }
         let warmup_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -55,21 +65,46 @@ impl Cache {
         self.packets[section].clone()
     }
 
+    pub(super) fn failed(&self, section: Section) -> bool {
+        self.failed[section]
+    }
+
     pub(super) fn invalidate(&mut self, section: Section) {
         self.packets[section] = None;
+        self.failed[section] = false;
     }
 
     pub(super) fn ensure(
         &mut self,
         world: &World,
         sections: &[Section],
+        tick: u64,
     ) -> Result<(), ClientError> {
-        let missing: Vec<Section> =
-            sections.iter().copied().filter(|&section| self.packets[section].is_none()).collect();
+        if self.tick != tick {
+            self.tick = tick;
+            self.encoded = 0;
+        }
+        let remaining = ENCODES_PER_TICK.saturating_sub(self.encoded);
+        if remaining == 0 {
+            return Ok(());
+        }
+        let missing: Vec<Section> = sections
+            .iter()
+            .copied()
+            .filter(|&section| self.packets[section].is_none() && !self.failed[section])
+            .take(remaining)
+            .collect();
         if missing.is_empty() {
             return Ok(());
         }
+        self.encoded += missing.len();
+        self.encode(world, &missing)
+    }
 
+    fn encode(&mut self, world: &World, missing: &[Section]) -> Result<(), ClientError> {
+        if missing.is_empty() {
+            return Ok(());
+        }
         let size = world.header.size;
         let encoded: Vec<_> = missing
             .par_iter()
@@ -84,8 +119,12 @@ impl Cache {
                 Ok(packets) => {
                     let packets: Vec<Arc<[u8]>> = packets.into_iter().map(Arc::from).collect();
                     self.packets[section] = Some(Arc::from(packets));
+                    self.failed[section] = false;
                 }
-                Err(error) => outcome = outcome.and(Err(error)),
+                Err(error) => {
+                    self.failed[section] = true;
+                    outcome = outcome.and(Err(error));
+                }
             }
         }
         outcome

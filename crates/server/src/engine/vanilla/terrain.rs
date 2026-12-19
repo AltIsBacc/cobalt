@@ -449,24 +449,30 @@ impl TerrainModule {
     }
 
     fn flush(&mut self, cx: &mut Context<'_>, id: ClientId) -> Result<(), ClientError> {
+        let tick = cx.tick();
         let pending: Vec<Section> = self.streams[id.index()].pending.iter().copied().collect();
-        if let Err(error) = self.sections.ensure(cx.world(), &pending) {
+        if let Err(error) = self.sections.ensure(cx.world(), &pending, tick) {
             warn!(%id, %error, "could not encode tile sections");
         }
 
-        let tick = cx.tick();
         let size = cx.world().header.size;
         let stream = &mut self.streams[id.index()];
         stream.reset_budget(tick);
         let mut sent = Vec::new();
         let mut failed = false;
+        let mut index = 0;
 
-        while let Some(&section) = stream.pending.front() {
+        while index < stream.pending.len() {
+            let section = stream.pending[index];
             let Some(packets) = self.sections.packet(section) else {
-                stream.pending.pop_front();
-                stream.enqueued[section] = UNSTAMPED;
-                failed = true;
-                warn!(%id, column = section.column, row = section.row, "could not produce tile section");
+                if self.sections.failed(section) {
+                    stream.pending.remove(index);
+                    stream.enqueued[section] = UNSTAMPED;
+                    failed = true;
+                    warn!(%id, column = section.column, row = section.row, "could not produce tile section");
+                } else {
+                    index += 1;
+                }
                 continue;
             };
             let bytes: usize = packets.iter().map(|packet| packet.len()).sum();
@@ -475,7 +481,7 @@ impl TerrainModule {
                 break;
             }
 
-            stream.pending.pop_front();
+            stream.pending.remove(index);
             let queued_at = mem::replace(&mut stream.enqueued[section], UNSTAMPED);
             for packet in packets.iter() {
                 cx.relay_shared(id, Arc::clone(packet));
