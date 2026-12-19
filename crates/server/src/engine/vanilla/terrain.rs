@@ -130,6 +130,7 @@ impl Streamed {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
 struct Window {
     columns: Range<usize>,
     rows: Range<usize>,
@@ -208,6 +209,7 @@ struct Stream {
     last_controls: Option<(u64, i32, i32)>,
     last_lag_warn: Option<u64>,
     last_diag_warn: Option<u64>,
+    window: Option<Window>,
 }
 
 impl Stream {
@@ -225,6 +227,7 @@ impl Stream {
             last_controls: None,
             last_lag_warn: None,
             last_diag_warn: None,
+            window: None,
         }
     }
 
@@ -275,6 +278,7 @@ impl Stream {
             }
         }
         self.sort_pending();
+        self.window = Some(window.clone());
     }
 
     fn pending_near(&self, size: Size, tick: u64) -> Option<(Section, u64)> {
@@ -337,6 +341,7 @@ impl Stream {
 pub(super) struct TerrainModule {
     streams: Box<[Stream]>,
     sections: Cache,
+    scratch: Vec<Section>,
     cursor: usize,
     global_tick: u64,
     global_spent: usize,
@@ -348,6 +353,7 @@ impl TerrainModule {
         Self {
             streams: (0..config.max_players).map(|_| Stream::new(size)).collect(),
             sections: Cache::warmed(world),
+            scratch: Vec::new(),
             cursor: 0,
             global_tick: 0,
             global_spent: 0,
@@ -396,6 +402,11 @@ impl TerrainModule {
             ((x - previous_x).signum(), (y - previous_y).signum())
         };
         let window = window_around(size, x, y, vx, vy);
+        let unchanged =
+            stream.pending.is_empty() && stream.window.as_ref() == Some(&window);
+        if unchanged {
+            return self.complete(cx, id);
+        }
         stream.enqueue(&window, tick);
         self.flush(cx, id)?;
         self.check_edges(cx, id, x, y);
@@ -468,8 +479,9 @@ impl TerrainModule {
 
     fn flush(&mut self, cx: &mut Context<'_>, id: ClientId) -> Result<(), ClientError> {
         let tick = cx.tick();
-        let pending: Vec<Section> = self.streams[id.index()].pending.iter().copied().collect();
-        if let Err(error) = self.sections.ensure(cx.world(), &pending, tick) {
+        self.scratch.clear();
+        self.scratch.extend(self.streams[id.index()].pending.iter().copied());
+        if let Err(error) = self.sections.ensure(cx.world(), &self.scratch, tick) {
             warn!(%id, %error, "could not encode tile sections");
         }
 
