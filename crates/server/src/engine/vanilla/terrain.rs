@@ -34,6 +34,10 @@ const VELOCITY_FLAG: u8 = 4;
 const MAX_VELOCITY: f32 = 50.0;
 const CLIENT_TICK_RATE: u64 = 60;
 const PREDICTION_HORIZON_TICKS: u64 = 10 * CLIENT_TICK_RATE;
+const UNSTAMPED: u64 = u64::MAX;
+const LAG_WARN_TICKS: u64 = 12;
+const CONTROLS_GAP_TICKS: u64 = 6;
+const EDGE_TILES: i32 = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Section {
@@ -190,6 +194,7 @@ impl Velocity {
 
 struct Stream {
     sent: Streamed,
+    enqueued: Atlas<u64>,
     pending: VecDeque<Section>,
     joining: bool,
     tick: u64,
@@ -197,12 +202,16 @@ struct Stream {
     motion: Option<Velocity>,
     position: (i32, i32),
     travel: (i32, i32),
+    last_controls: Option<(u64, i32, i32)>,
+    last_lag_warn: Option<u64>,
+    last_diag_warn: Option<u64>,
 }
 
 impl Stream {
     fn new(size: Size) -> Self {
         Self {
             sent: Streamed::unsent(size),
+            enqueued: Atlas::new(size, UNSTAMPED),
             pending: VecDeque::new(),
             joining: false,
             tick: 0,
@@ -210,6 +219,9 @@ impl Stream {
             motion: None,
             position: (0, 0),
             travel: (0, 0),
+            last_controls: None,
+            last_lag_warn: None,
+            last_diag_warn: None,
         }
     }
 
@@ -231,21 +243,49 @@ impl Stream {
 
     fn restart(&mut self, window: &Window, tick: u64) {
         self.sent.reset();
+        self.enqueued.cells.fill(UNSTAMPED);
         self.pending.clear();
         self.joining = true;
         self.tick = tick;
         self.spent = 0;
-        self.enqueue(window);
+        self.last_controls = None;
+        self.last_lag_warn = None;
+        self.last_diag_warn = None;
+        self.enqueue(window, tick);
     }
 
-    fn enqueue(&mut self, window: &Window) {
-        self.pending.retain(|section| window.contains(*section));
+    fn enqueue(&mut self, window: &Window, tick: u64) {
+        let mut index = 0;
+        while index < self.pending.len() {
+            let section = self.pending[index];
+            if window.contains(section) {
+                index += 1;
+            } else {
+                self.pending.remove(index);
+                self.enqueued[section] = UNSTAMPED;
+            }
+        }
         for section in window.sections() {
             if !self.sent.is_sent(section) && !self.pending.contains(&section) {
                 self.pending.push_back(section);
+                self.enqueued[section] = tick;
             }
         }
         self.sort_pending();
+    }
+
+    fn pending_near(&self, size: Size, tick: u64) -> Option<(Section, u64)> {
+        let current = Section::containing(size, self.position.0, self.position.1)?;
+        self.pending.iter().copied().find_map(|section| {
+            let near = (section.column as i64 - current.column as i64).abs() <= 1
+                && (section.row as i64 - current.row as i64).abs() <= 1;
+            if !near {
+                return None;
+            }
+            let stamp = self.enqueued[section];
+            let waited = if stamp == UNSTAMPED { 0 } else { tick.saturating_sub(stamp) };
+            (waited > 0).then_some((section, waited))
+        })
     }
 
     fn sort_pending(&mut self) {
@@ -311,12 +351,32 @@ impl TerrainModule {
         id: ClientId,
         controls: &PlayerControls<'_>,
     ) -> Result<(), ClientError> {
-        let velocity = Velocity::from_controls(controls, cx.tick());
+        let tick = cx.tick();
+        let velocity = Velocity::from_controls(controls, tick);
         let (vx, vy) = velocity.map_or((0.0, 0.0), |velocity| (velocity.vx, velocity.vy));
         let (x, y) = (tile(controls.x), tile(controls.y));
         let size = cx.world().header.size;
         let stream = &mut self.streams[id.index()];
         let (previous_x, previous_y) = stream.position;
+        if let Some((last_tick, last_x, last_y)) = stream.last_controls {
+            let gap = tick.saturating_sub(last_tick);
+            let moved_x = (i64::from(x) - i64::from(last_x)).unsigned_abs();
+            let moved_y = (i64::from(y) - i64::from(last_y)).unsigned_abs();
+            let far = moved_x > (SECTION_WIDTH / 2) as u64
+                || moved_y > (SECTION_HEIGHT / 2) as u64;
+            if (gap > CONTROLS_GAP_TICKS || far)
+                && allow(&mut stream.last_diag_warn, tick, cx.tick_rate())
+            {
+                warn!(
+                    %id,
+                    gap_ticks = gap,
+                    moved_x,
+                    moved_y,
+                    "player position update gap"
+                );
+            }
+        }
+        stream.last_controls = Some((tick, x, y));
         if let Some(velocity) = velocity {
             stream.motion = Some(velocity);
         }
@@ -327,9 +387,44 @@ impl TerrainModule {
             ((x - previous_x).signum(), (y - previous_y).signum())
         };
         let window = window_around(size, x, y, vx, vy);
-        stream.enqueue(&window);
+        stream.enqueue(&window, tick);
         self.flush(cx, id)?;
+        self.check_edges(cx, id, x, y);
         self.complete(cx, id)
+    }
+
+    fn check_edges(&mut self, cx: &mut Context<'_>, id: ClientId, x: i32, y: i32) {
+        let size = cx.world().header.size;
+        let stream = &mut self.streams[id.index()];
+        let points = [
+            (x, y.saturating_add(EDGE_TILES)),
+            (x, y.saturating_sub(EDGE_TILES)),
+            (x.saturating_add(EDGE_TILES), y),
+            (x.saturating_sub(EDGE_TILES), y),
+        ];
+        let mut missing = None;
+        for (px, py) in points {
+            if let Some(section) = Section::containing(size, px, py) {
+                if !stream.sent.is_sent(section) && !stream.pending.contains(&section) {
+                    missing = Some(section);
+                    break;
+                }
+            }
+        }
+        if let Some(section) = missing {
+            if allow(&mut stream.last_diag_warn, cx.tick(), cx.tick_rate()) {
+                warn!(
+                    %id,
+                    x,
+                    y,
+                    column = section.column,
+                    row = section.row,
+                    pending = stream.pending.len(),
+                    spent = stream.spent,
+                    "visible terrain edge not loaded"
+                );
+            }
+        }
     }
 
     fn spawn(&mut self, cx: &mut Context<'_>, id: ClientId) -> Result<(), ClientError> {
@@ -356,6 +451,7 @@ impl TerrainModule {
         self.sections.ensure(cx.world(), &pending)?;
 
         let tick = cx.tick();
+        let size = cx.world().header.size;
         let stream = &mut self.streams[id.index()];
         stream.reset_budget(tick);
         let mut sent = Vec::new();
@@ -363,19 +459,52 @@ impl TerrainModule {
         while let Some(&section) = stream.pending.front() {
             let Some(packet) = self.sections.packet(section) else {
                 stream.pending.pop_front();
+                stream.enqueued[section] = UNSTAMPED;
                 continue;
             };
             let bytes = packet.len();
-            let urgent = stream.is_urgent(section, cx.world().header.size);
+            let urgent = stream.is_urgent(section, size);
             if !urgent && stream.spent > 0 && stream.spent.saturating_add(bytes) > STREAM_BUDGET_BYTES {
                 break;
             }
 
             stream.pending.pop_front();
+            let queued_at = mem::replace(&mut stream.enqueued[section], UNSTAMPED);
             cx.relay_shared(id, packet);
             stream.sent.claim(section);
             stream.spent = stream.spent.saturating_add(bytes);
             sent.push(section);
+            if queued_at != UNSTAMPED {
+                let waited = tick.saturating_sub(queued_at);
+                if waited > LAG_WARN_TICKS
+                    && allow(&mut stream.last_lag_warn, tick, cx.tick_rate())
+                {
+                    warn!(
+                        %id,
+                        column = section.column,
+                        row = section.row,
+                        waited_ticks = waited,
+                        bytes,
+                        pending = stream.pending.len(),
+                        "terrain section waited in the send queue"
+                    );
+                }
+            }
+        }
+
+        if let Some((section, waited)) = stream.pending_near(size, tick) {
+            if allow(&mut stream.last_lag_warn, tick, cx.tick_rate()) {
+                warn!(
+                    %id,
+                    column = section.column,
+                    row = section.row,
+                    waited_ticks = waited,
+                    pending = stream.pending.len(),
+                    spent = stream.spent,
+                    budget = STREAM_BUDGET_BYTES,
+                    "terrain section near player still pending"
+                );
+            }
         }
 
         if let Some(frame) = frame(&sent) {
@@ -456,7 +585,7 @@ impl Module for TerrainModule {
                 stream.position = (px, py);
                 stream.travel = (float_sign(vx), float_sign(vy));
                 let window = window_around(size, px, py, vx, vy);
-                stream.enqueue(&window);
+                stream.enqueue(&window, cx.tick());
             }
 
             let result = self.flush(cx, id).and_then(|()| self.complete(cx, id));
@@ -496,6 +625,15 @@ fn window_around(size: Size, x: i32, y: i32, vx: f32, vy: f32) -> Window {
 
 fn tile(pixels: f32) -> i32 {
     (pixels / TILE_PIXELS) as i32
+}
+
+fn allow(stamp: &mut Option<u64>, tick: u64, tick_rate: u32) -> bool {
+    let interval = u64::from(tick_rate.max(1));
+    if stamp.is_some_and(|last| tick.saturating_sub(last) < interval) {
+        return false;
+    }
+    *stamp = Some(tick);
+    true
 }
 
 fn float_sign(value: f32) -> i32 {
