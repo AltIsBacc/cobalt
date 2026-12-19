@@ -481,9 +481,7 @@ impl TerrainModule {
         let tick = cx.tick();
         self.scratch.clear();
         self.scratch.extend(self.streams[id.index()].pending.iter().copied());
-        if let Err(error) = self.sections.ensure(cx.world(), &self.scratch, tick) {
-            warn!(%id, %error, "could not encode tile sections");
-        }
+        self.sections.ensure(cx.world(), &self.scratch, tick);
 
         let size = cx.world().header.size;
         let rate = cx.tick_rate();
@@ -646,6 +644,7 @@ impl Module for TerrainModule {
     }
 
     fn update(&mut self, cx: &mut Context<'_>) {
+        self.sections.pump();
         let count = self.streams.len();
         if count == 0 {
             return;
@@ -692,9 +691,7 @@ impl Module for TerrainModule {
                 }
             }
         }
-        if let Err(error) = self.sections.rewarm(cx.world(), cx.tick(), cx.tick_rate()) {
-            warn!(%error, "could not re-encode edited tile sections");
-        }
+        self.sections.rewarm(cx.world(), cx.tick(), cx.tick_rate());
     }
 }
 

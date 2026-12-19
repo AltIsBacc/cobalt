@@ -1,35 +1,53 @@
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
 use cobalt_format::World;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use tracing::{info, warn};
 
-use super::{Atlas, Section, encode};
+use super::encode::{self, Job};
+use super::{Atlas, Section};
 use crate::engine::ClientError;
 
 const ENCODES_PER_TICK: usize = 4;
 
+struct Encoded {
+    section: Section,
+    version: u64,
+    result: Result<Vec<Box<[u8]>>, ClientError>,
+}
+
 pub(super) struct Cache {
     packets: Atlas<Option<Arc<[Arc<[u8]>]>>>,
+    versions: Atlas<u64>,
+    inflight: Atlas<Option<u64>>,
     failed: Atlas<bool>,
     dirty: Atlas<Option<u64>>,
     tick: u64,
     encoded: usize,
+    sender: Sender<Encoded>,
+    receiver: Receiver<Encoded>,
 }
 
 impl Cache {
     pub(super) fn warmed(world: &World) -> Self {
         let started = Instant::now();
+        let size = world.header.size;
+        let (sender, receiver) = mpsc::channel();
         let mut cache = Self {
-            packets: Atlas::new(world.header.size, None),
-            failed: Atlas::new(world.header.size, false),
-            dirty: Atlas::new(world.header.size, None),
+            packets: Atlas::new(size, None),
+            versions: Atlas::new(size, 0),
+            inflight: Atlas::new(size, None),
+            failed: Atlas::new(size, false),
+            dirty: Atlas::new(size, None),
             tick: 0,
             encoded: 0,
+            sender,
+            receiver,
         };
         let sections: Vec<Section> = cache.packets.sections().collect();
-        if let Err(error) = cache.encode(world, &sections, false) {
+        if let Err(error) = cache.encode_sync(world, &sections) {
             warn!(%error, "could not pre-encode every tile section");
         }
         let warmup_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -71,25 +89,50 @@ impl Cache {
         self.failed[section]
     }
 
+    pub(super) fn pump(&mut self) {
+        while let Ok(done) = self.receiver.try_recv() {
+            let Encoded { section, version, result } = done;
+            if self.inflight[section] == Some(version) {
+                self.inflight[section] = None;
+            }
+            if version != self.versions[section] {
+                continue;
+            }
+            match result {
+                Ok(packets) => {
+                    let packets: Vec<Arc<[u8]>> = packets.into_iter().map(Arc::from).collect();
+                    self.packets[section] = Some(Arc::from(packets));
+                    self.failed[section] = false;
+                }
+                Err(error) => {
+                    self.packets[section] = None;
+                    self.failed[section] = true;
+                    warn!(
+                        %error,
+                        column = section.column,
+                        row = section.row,
+                        "could not encode tile section"
+                    );
+                }
+            }
+        }
+    }
+
     pub(super) fn invalidate(&mut self, section: Section, tick: u64) {
         self.packets[section] = None;
         self.failed[section] = false;
         self.dirty[section] = Some(tick);
+        self.versions[section] = self.versions[section].wrapping_add(1);
     }
 
-    pub(super) fn rewarm(
-        &mut self,
-        world: &World,
-        tick: u64,
-        tick_rate: u32,
-    ) -> Result<(), ClientError> {
+    pub(super) fn rewarm(&mut self, world: &World, tick: u64, tick_rate: u32) {
         if self.tick != tick {
             self.tick = tick;
             self.encoded = 0;
         }
         let remaining = ENCODES_PER_TICK.saturating_sub(self.encoded);
         if remaining == 0 {
-            return Ok(());
+            return;
         }
         let quiet = u64::from(tick_rate.max(1));
         let mut due = Vec::new();
@@ -101,54 +144,60 @@ impl Cache {
                 if tick.saturating_sub(since) >= quiet
                     && self.packets[section].is_none()
                     && !self.failed[section]
+                    && self.inflight[section].is_none()
                 {
                     due.push(section);
                 }
             }
         }
         if due.is_empty() {
-            return Ok(());
+            return;
         }
         self.encoded += due.len();
-        for section in due.iter().copied() {
+        for section in due {
             self.dirty[section] = None;
+            self.spawn(world, section);
         }
-        self.encode(world, &due, true)
     }
 
-    pub(super) fn ensure(
-        &mut self,
-        world: &World,
-        sections: &[Section],
-        tick: u64,
-    ) -> Result<(), ClientError> {
+    pub(super) fn ensure(&mut self, world: &World, sections: &[Section], tick: u64) {
         if self.tick != tick {
             self.tick = tick;
             self.encoded = 0;
         }
         let remaining = ENCODES_PER_TICK.saturating_sub(self.encoded);
         if remaining == 0 {
-            return Ok(());
+            return;
         }
-        let missing: Vec<Section> = sections
-            .iter()
-            .copied()
-            .filter(|&section| self.packets[section].is_none() && !self.failed[section])
-            .take(remaining)
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
+        let mut missing = 0;
+        for &section in sections {
+            if missing >= remaining {
+                break;
+            }
+            if self.packets[section].is_none()
+                && !self.failed[section]
+                && self.inflight[section].is_none()
+            {
+                missing += 1;
+                self.spawn(world, section);
+            }
         }
-        self.encoded += missing.len();
-        self.encode(world, &missing, true)
+        self.encoded += missing;
     }
 
-    fn encode(
-        &mut self,
-        world: &World,
-        missing: &[Section],
-        fast: bool,
-    ) -> Result<(), ClientError> {
+    fn spawn(&mut self, world: &World, section: Section) {
+        let version = self.versions[section];
+        self.inflight[section] = Some(version);
+        let job = Job::new(world, section.region(world.header.size));
+        let sender = self.sender.clone();
+        rayon::spawn(move || {
+            let mut scratch = Vec::new();
+            let result = encode::packets(job, &mut scratch, true);
+            let _ = sender.send(Encoded { section, version, result });
+        });
+    }
+
+    fn encode_sync(&mut self, world: &World, missing: &[Section]) -> Result<(), ClientError> {
         if missing.is_empty() {
             return Ok(());
         }
@@ -156,7 +205,8 @@ impl Cache {
         let encoded: Vec<_> = missing
             .par_iter()
             .map_init(Vec::new, |scratch, &section| {
-                (section, encode::packets(world, &section.region(size), scratch, fast))
+                let job = Job::new(world, section.region(size));
+                (section, encode::packets(job, scratch, false))
             })
             .collect();
 
