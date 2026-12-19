@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::mem;
 use std::ops::{Index, IndexMut, Range};
+use std::sync::Arc;
 
 use cobalt_format::World;
 use cobalt_format::world::header::Size;
@@ -457,12 +458,12 @@ impl TerrainModule {
         let mut sent = Vec::new();
 
         while let Some(&section) = stream.pending.front() {
-            let Some(packet) = self.sections.packet(section) else {
+            let Some(packets) = self.sections.packet(section) else {
                 stream.pending.pop_front();
                 stream.enqueued[section] = UNSTAMPED;
                 continue;
             };
-            let bytes = packet.len();
+            let bytes: usize = packets.iter().map(|packet| packet.len()).sum();
             let urgent = stream.is_urgent(section, size);
             if !urgent && stream.spent > 0 && stream.spent.saturating_add(bytes) > STREAM_BUDGET_BYTES {
                 break;
@@ -470,7 +471,9 @@ impl TerrainModule {
 
             stream.pending.pop_front();
             let queued_at = mem::replace(&mut stream.enqueued[section], UNSTAMPED);
-            cx.relay_shared(id, packet);
+            for packet in packets.iter() {
+                cx.relay_shared(id, Arc::clone(packet));
+            }
             stream.sent.claim(section);
             stream.spent = stream.spent.saturating_add(bytes);
             sent.push(section);

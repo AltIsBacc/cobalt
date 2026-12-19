@@ -9,7 +9,7 @@ use super::{Atlas, Section, encode};
 use crate::engine::ClientError;
 
 pub(super) struct Cache {
-    packets: Atlas<Option<Arc<[u8]>>>,
+    packets: Atlas<Option<Arc<[Arc<[u8]>]>>>,
 }
 
 impl Cache {
@@ -25,7 +25,11 @@ impl Cache {
             .packets
             .cells
             .iter()
-            .filter_map(|packet| packet.as_ref().map(|packet| packet.len()))
+            .filter_map(|packets| {
+                packets
+                    .as_ref()
+                    .map(|packets| packets.iter().map(|packet| packet.len()).sum::<usize>())
+            })
             .collect();
         if !sizes.is_empty() {
             sizes.sort_unstable();
@@ -47,7 +51,7 @@ impl Cache {
         cache
     }
 
-    pub(super) fn packet(&self, section: Section) -> Option<Arc<[u8]>> {
+    pub(super) fn packet(&self, section: Section) -> Option<Arc<[Arc<[u8]>]>> {
         self.packets[section].clone()
     }
 
@@ -70,14 +74,17 @@ impl Cache {
         let encoded: Vec<_> = missing
             .par_iter()
             .map_init(Vec::new, |scratch, &section| {
-                (section, encode::packet(world, &section.region(size), scratch))
+                (section, encode::packets(world, &section.region(size), scratch, false))
             })
             .collect();
 
         let mut outcome = Ok(());
-        for (section, packet) in encoded {
-            match packet {
-                Ok(packet) => self.packets[section] = Some(Arc::from(packet)),
+        for (section, packets) in encoded {
+            match packets {
+                Ok(packets) => {
+                    let packets: Vec<Arc<[u8]>> = packets.into_iter().map(Arc::from).collect();
+                    self.packets[section] = Some(Arc::from(packets));
+                }
                 Err(error) => outcome = outcome.and(Err(error)),
             }
         }

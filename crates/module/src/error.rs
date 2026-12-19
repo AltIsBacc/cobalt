@@ -14,4 +14,7 @@ pub enum ClientError {
 
     #[error("inventory slot {0} is out of range")]
     InvalidSlot(i16),
+
+    #[error("value {0} does not fit in a packet field")]
+    OutOfRange(i64),
 }
