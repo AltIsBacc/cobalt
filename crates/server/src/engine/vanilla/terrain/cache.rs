@@ -27,7 +27,7 @@ impl Cache {
             encoded: 0,
         };
         let sections: Vec<Section> = cache.packets.sections().collect();
-        if let Err(error) = cache.encode(world, &sections) {
+        if let Err(error) = cache.encode(world, &sections, false) {
             warn!(%error, "could not pre-encode every tile section");
         }
         let warmup_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -98,10 +98,15 @@ impl Cache {
             return Ok(());
         }
         self.encoded += missing.len();
-        self.encode(world, &missing)
+        self.encode(world, &missing, true)
     }
 
-    fn encode(&mut self, world: &World, missing: &[Section]) -> Result<(), ClientError> {
+    fn encode(
+        &mut self,
+        world: &World,
+        missing: &[Section],
+        fast: bool,
+    ) -> Result<(), ClientError> {
         if missing.is_empty() {
             return Ok(());
         }
@@ -109,7 +114,7 @@ impl Cache {
         let encoded: Vec<_> = missing
             .par_iter()
             .map_init(Vec::new, |scratch, &section| {
-                (section, encode::packets(world, &section.region(size), scratch, false))
+                (section, encode::packets(world, &section.region(size), scratch, fast))
             })
             .collect();
 
