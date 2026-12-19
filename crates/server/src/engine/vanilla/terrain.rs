@@ -30,7 +30,7 @@ const SECTION_HEIGHT: usize = 150;
 const RADIUS_X: usize = 2;
 const RADIUS_Y: usize = 1;
 const STATUS_TEXT: &str = "LegacyInterface.44";
-const STREAM_BUDGET_BYTES: usize = 64 * 1024;
+const STREAM_BUDGET_BYTES_PER_SECOND: usize = 64 * 1024 * 60;
 const VELOCITY_FLAG: u8 = 4;
 const MAX_VELOCITY: f32 = 50.0;
 const CLIENT_TICK_RATE: u64 = 60;
@@ -456,6 +456,7 @@ impl TerrainModule {
         }
 
         let size = cx.world().header.size;
+        let budget = stream_budget(cx.tick_rate());
         let stream = &mut self.streams[id.index()];
         stream.reset_budget(tick);
         let mut sent = Vec::new();
@@ -477,7 +478,7 @@ impl TerrainModule {
             };
             let bytes: usize = packets.iter().map(|packet| packet.len()).sum();
             let urgent = stream.is_urgent(section, size);
-            if !urgent && stream.spent > 0 && stream.spent.saturating_add(bytes) > STREAM_BUDGET_BYTES {
+            if !urgent && stream.spent > 0 && stream.spent.saturating_add(bytes) > budget {
                 break;
             }
 
@@ -516,7 +517,7 @@ impl TerrainModule {
                     waited_ticks = waited,
                     pending = stream.pending.len(),
                     spent = stream.spent,
-                    budget = STREAM_BUDGET_BYTES,
+                    budget,
                     "terrain section near player still pending"
                 );
             }
@@ -678,6 +679,11 @@ fn window_around(size: Size, x: i32, y: i32, vx: f32, vy: f32) -> Window {
 
 fn tile(pixels: f32) -> i32 {
     (pixels / TILE_PIXELS) as i32
+}
+
+fn stream_budget(tick_rate: u32) -> usize {
+    let rate = usize::try_from(tick_rate.max(1)).unwrap_or(usize::MAX);
+    (STREAM_BUDGET_BYTES_PER_SECOND / rate).max(1)
 }
 
 fn allow(stamp: &mut Option<u64>, tick: u64, tick_rate: u32) -> bool {
