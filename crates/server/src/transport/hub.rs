@@ -108,7 +108,7 @@ impl Drop for Queue {
 }
 
 impl Inbox {
-    pub(crate) async fn recv(&self, chunks: &mut Vec<Chunk>) -> bool {
+    pub(crate) async fn recv(&self, chunks: &mut Vec<Chunk>) -> Option<usize> {
         loop {
             let notified = self.mailbox.ready.notified();
             tokio::pin!(notified);
@@ -123,16 +123,20 @@ impl Inbox {
                         taken = taken.saturating_add(chunk.len());
                         chunks.push(chunk);
                     }
-                    state.bytes = state.bytes.saturating_sub(taken);
-                    return true;
+                    return Some(taken);
                 }
                 if state.closed {
-                    return false;
+                    return None;
                 }
             }
 
             notified.await;
         }
+    }
+
+    pub(crate) fn release(&self, bytes: usize) {
+        let mut state = self.mailbox.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.bytes = state.bytes.saturating_sub(bytes);
     }
 }
 

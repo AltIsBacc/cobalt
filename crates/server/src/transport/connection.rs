@@ -195,9 +195,10 @@ async fn write_loop(mut writer: OwnedWriteHalf, inbox: Inbox, peer: SocketAddr) 
     let mut chunks = Vec::new();
     let mut batch = Vec::with_capacity(DIRECT_WRITE_BYTES);
 
-    while inbox.recv(&mut chunks).await {
+    while let Some(taken) = inbox.recv(&mut chunks).await {
         let written = write_chunks(&mut writer, &chunks, &mut batch).await;
         chunks.clear();
+        inbox.release(taken);
 
         if let Err(error) = written {
             warn!(%peer, %error, "write failed");
